@@ -1,5 +1,5 @@
 // 실제 공시 수치(data/, 커밋 안 함)로 패턴 카드와 해석 후보를 만들어 data/.preview/cards.json 에 쓴다.
-// 실행: npm run preview:data -- [kakao|kia]   (기본 kakao)
+// 실행: npm run preview:data -- [kakao|kia|hanbit]   (기본 kakao, hanbit은 저장소의 합성 수치)
 // 쓰기 전에 모든 원본 위치가 실제 셀을 가리키고 글자가 같은지 확인한다. 어긋나면 멈춘다.
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -10,10 +10,10 @@ import { interpret } from '../src/core/interpret.ts'
 import { reviewNumbers } from '../src/core/review.ts'
 import { wordings } from '../src/core/wordings.ts'
 import type { SourceRef } from '../src/shared/sources.ts'
-import { kakao, kia, thresholds } from './real-data.ts'
+import { hanbit, kakao, kia, thresholds } from './real-data.ts'
 
 const which = process.argv[2] ?? 'kakao'
-const { file, sheet, input } = which === 'kia' ? await kia() : await kakao()
+const { file, sheet, input } = which === 'kia' ? await kia() : which === 'hanbit' ? await hanbit() : await kakao()
 const cards = findPatterns(input, thresholds)
 const options = interpret(cards, input)
 
