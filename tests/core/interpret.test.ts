@@ -30,7 +30,7 @@ describe('interpret', () => {
   it('기여도: 같은 방향 중 가장 큰 요인과 반대 방향 상쇄 요인을 적는다', () => {
     const op = run(pl())['qoq:영업이익']!
     const c = op.find((o) => o.id === 'qoq:영업이익/contribution')!
-    expect(c.label).toBe('영업이익 -60 중 가장 큰 요인은 영업비용 증가(-100). 영업수익 증가(+40)가 일부를 상쇄했다')
+    expect(c.label).toBe('영업이익 -60 중 가장 큰 요인은 영업비용 증가(-100)입니다. 영업수익 증가(+40)가 일부를 상쇄했습니다.')
     expect(c.chart!.kind).toBe('waterfall')
     expect(c.chart!.series[0]!.points.map((x) => x.value)).toEqual([150, 40, -100, 90])
   })
@@ -41,7 +41,7 @@ describe('interpret', () => {
       breakdowns: [{ total: '합계', parts: [{ item: '부문A', sign: 1 }, { item: '부문B', sign: 1 }] }],
     }
     const [c] = run(input)['qoq:합계']!
-    expect(c!.label).toBe('합계 -100 중 가장 큰 요인은 부문A 감소(-80)로, 전체 변화의 80%다')
+    expect(c!.label).toBe('합계 -100 중 가장 큰 요인은 부문A 감소(-80)로, 전체 변화의 80%입니다.')
   })
 
   it('기여도: 하위 항목 합이 합계 변화와 다르면 내지 않는다', () => {
@@ -55,7 +55,7 @@ describe('interpret', () => {
   it('이익률 분해: 비용 증감률이 수익보다 높아 이익률이 낮아졌다', () => {
     const m = run(pl())['margin:영업이익']!
     expect(m[0]!.id).toBe('margin:영업이익/margin-split') // 이익률 카드에서는 분해가 먼저
-    expect(m[0]!.label).toBe('영업수익 +2.0%, 영업비용 +5.4%. 비용 증감률이 수익 증감률보다 높아 이익률이 7.5% → 4.4%로 낮아졌다')
+    expect(m[0]!.label).toBe('영업수익 +2.0%, 영업비용 +5.4%로 비용 증감률이 수익 증감률보다 높아 이익률이 7.5%에서 4.4%로 낮아졌습니다.')
     expect(m[0]!.chart!.series[0]!.points.every((x) => x.sources.length === 2)).toBe(true)
   })
 
@@ -69,10 +69,10 @@ describe('interpret', () => {
   it('계절성: 지난해 같은 분기의 방향과 비교한다', () => {
     const ly = [p('23.1Q', 50), p('23.2Q', 40)]
     const same = run({ items: [item('매출', [100, 80], { lastYear: ly })] })['qoq:매출']!
-    expect(same[0]!.label).toBe('2Q 감소는 지난해와 같은 흐름이다. 지난해 같은 분기(23.1Q → 23.2Q)는 -20.0%')
+    expect(same[0]!.label).toBe('2Q 감소는 지난해와 같은 흐름입니다. 지난해 같은 분기(23.1Q → 23.2Q)는 -20.0%였습니다.')
     expect(same[0]!.chart!.kind).toBe('season-lines')
     const diff = run({ items: [item('매출', [100, 120], { lastYear: ly })] })['qoq:매출']!
-    expect(diff[0]!.label).toContain('지난해와 다른 흐름이다')
+    expect(diff[0]!.label).toContain('지난해와 다른 흐름입니다')
   })
 
   it('해석이 없으면 카드를 비우고, 많아도 카드마다 2개까지만 낸다', () => {
