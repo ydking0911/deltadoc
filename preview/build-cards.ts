@@ -3,6 +3,8 @@
 // 쓰기 전에 모든 원본 위치가 실제 셀을 가리키고 글자가 같은지 확인한다. 어긋나면 멈춘다.
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { calculate } from '../src/core/calculate.ts'
+import { missingBasis, unmatchedNumbers } from '../src/core/check-numbers.ts'
 import { findPatterns } from '../src/core/find-patterns.ts'
 import { interpret } from '../src/core/interpret.ts'
 import type { SourceRef } from '../src/shared/sources.ts'
@@ -22,10 +24,22 @@ const byAddr = new Map(sheet.cells.map((c) => [`${sheet.name}!${c.address}`, c.t
 const bad = refs.filter((r) => byAddr.get(r.at) !== r.text)
 if (bad.length) throw new Error(`원본과 다른 위치 ${bad.length}개: ${bad.slice(0, 3).map((r) => r.at).join(', ')}`)
 
+// 숫자 대조: 카드 제목, 계산식, 해석 문장의 모든 숫자가 계산 결과에 있어야 한다 ('기준:' 줄은 설정값이라 뺀다)
+const calc = calculate(input)
+// 각 문장은 자기 근거(basis) 안의 계산 결과로만 대조한다
+const texts: [string, string[]][] = [
+  ...cards.flatMap((c) => [c.title, ...c.evidence.filter((e) => !e.startsWith('기준:'))].map((t): [string, string[]] => [t, c.basis ?? []])),
+  ...Object.values(options).flat().map((o): [string, string[]] => [o.label, o.basis ?? []]),
+]
+const noBasis = texts.flatMap(([, b]) => missingBasis(b, calc))
+if (noBasis.length) throw new Error(`계산 결과에 없는 근거 ID: ${noBasis.join(', ')}`)
+const wrong = texts.flatMap(([t, b]) => unmatchedNumbers(t, calc, b).map((n) => `"${n.raw}" in ${t}`))
+if (wrong.length) throw new Error(`계산 결과에 없는 숫자 ${wrong.length}개:\n${wrong.join('\n')}`)
+
 const dir = path.join(path.resolve(import.meta.dirname, '..'), 'data/.preview')
 await mkdir(dir, { recursive: true })
 await writeFile(path.join(dir, 'cards.json'), JSON.stringify({ file, sheet, cards, options }))
-console.log(`${file}: 카드 ${cards.length}개, 해석 ${Object.values(options).flat().length}개, 원본 위치 ${refs.length}개 확인 → data/.preview/cards.json (커밋되지 않음)`)
+console.log(`${file}: 카드 ${cards.length}개, 해석 ${Object.values(options).flat().length}개, 원본 위치 ${refs.length}개, 문장 ${texts.length}개의 숫자 확인 (계산 결과 ${calc.length}개) → data/.preview/cards.json (커밋되지 않음)`)
 for (const c of cards) {
   console.log(`  ${c.chart.kind.padEnd(12)} ${c.title}`)
   for (const o of options[c.id] ?? []) console.log(`      └ ${o.label}`)

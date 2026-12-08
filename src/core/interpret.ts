@@ -4,7 +4,7 @@
 import type { ChartPoint, ChartSpec } from '../shared/charts'
 import type { Card, Option } from '../shared/choices'
 import { chooseChart } from './choose-chart.ts'
-import { rate, splitCardId, type ItemSeries, type PatternInput } from './find-patterns.ts'
+import { calcId, rate, splitCardId, type ItemSeries, type PatternInput } from './find-patterns.ts'
 
 export const MAX_CODE_INTERPRETATIONS = 2 // 기획서 14절: 패턴마다 코드 해석 2개까지
 export const SUM_TOLERANCE = 0.005 // 하위 항목 변화의 합과 합계 변화의 차이. 합계 값의 0.5%까지는 반올림으로 본다
@@ -58,7 +58,7 @@ function contribution(s: ItemSeries, input: InterpretInput, byName: Map<string, 
     const pair = ps && pairOf(ps)
     if (!pair) return null
     const change = pair[1].value - pair[0].value
-    return { name: `${p.item} ${change >= 0 ? '증가' : '감소'}`, pair, c: p.sign * change }
+    return { item: p.item, name: `${p.item} ${change >= 0 ? '증가' : '감소'}`, pair, c: p.sign * change }
   })
   if (parts.some((p) => p === null)) return null
   const ps = parts as NonNullable<(typeof parts)[number]>[]
@@ -82,7 +82,13 @@ function contribution(s: ItemSeries, input: InterpretInput, byName: Map<string, 
     parts: ps.map((p) => ({ label: p.name, value: p.c, sources: [...p.pair[0].sources, ...p.pair[1].sources] })),
     end: total[1],
   })
-  return { kind: 'contribution', label, sources: chart.series.flatMap((x) => x.points.flatMap((pt) => pt.sources)), chart }
+  const period = `${total[0].label}→${total[1].label}`
+  const basis = [
+    calcId('change', s.item, period),
+    ...ps.map((p) => calcId('contribution', `${s.item}/${p.item}`, period)),
+    ...(offsets.length ? [] : [calcId('share', `${s.item}/${main.item}`, period)]),
+  ]
+  return { kind: 'contribution', label, sources: chart.series.flatMap((x) => x.points.flatMap((pt) => pt.sources)), chart, basis }
 }
 
 /** 이익률 분해: 수익 증감률과 비용 증감률을 비교한다. 영업이익 = 영업수익 − 영업비용 처럼 둘로 나뉠 때만 */
@@ -116,7 +122,13 @@ function marginSplit(s: ItemSeries, input: InterpretInput, byName: Map<string, I
       ],
     }],
   }
-  return { kind: 'margin-split', label, sources: [...rp, ...cp, ...pp].flatMap((p) => p.sources), chart }
+  const basis = [
+    calcId('rate', rev.item, `${rp[0].label}→${rp[1].label}`),
+    calcId('rate', cost.item, `${cp[0].label}→${cp[1].label}`),
+    calcId('margin', `${s.item}률`, rp[0].label),
+    calcId('margin', `${s.item}률`, rp[1].label),
+  ]
+  return { kind: 'margin-split', label, sources: [...rp, ...cp, ...pp].flatMap((p) => p.sources), chart, basis }
 }
 
 /** 계절성: 지난해 같은 분기의 방향과 비교한다. 지난해 분기 값이 있을 때만 */
@@ -135,7 +147,8 @@ function season(s: ItemSeries) {
     ? `${q[i]!.label} ${dir(now)}는 지난해와 같은 흐름이다. ${was}`
     : `${q[i]!.label} ${dir(now)}는 지난해와 다른 흐름이다. ${was}`
   const chart = chooseChart({ pattern: 'season', item: s.item, unit: s.unit, thisYear: q, lastYear: ly })
-  return { kind: 'season', label, sources: [q[i - 1]!, q[i]!, ly[i - 1]!, ly[i]!].flatMap((p) => p.sources), chart }
+  const basis = lastRate === null ? [] : [calcId('rate', s.item, `${ly[i - 1]!.label}→${ly[i]!.label}`)]
+  return { kind: 'season', label, sources: [q[i - 1]!, q[i]!, ly[i - 1]!, ly[i]!].flatMap((p) => p.sources), chart, basis }
 }
 
 const signedNum = (v: number) => `${v > 0 ? '+' : ''}${v.toLocaleString('ko-KR')}`

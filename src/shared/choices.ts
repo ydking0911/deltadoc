@@ -4,13 +4,14 @@ import type { ChangeLine } from './changes'
 import type { ChartSpec } from './charts'
 import type { SourceRef } from './sources'
 
-/** 패턴 후보 카드. evidence는 커서가 지나갈 왼쪽 표의 행 ID, chart의 점마다 원본 위치가 붙는다 */
+/** 패턴 후보 카드. evidence는 계산식과 기준, chart의 점마다 원본 위치가 붙는다. basis는 제목·계산식의 숫자가 나온 계산 결과 ID */
 export interface Card {
   id: string
   agent: AgentName
   title: string
   evidence: string[]
   chart: ChartSpec
+  basis?: string[]
 }
 
 /** 선택지 하나. sources는 근거가 되는 원본 위치(원인·전망은 문단, 해석은 셀), ai는 LLM이 낸 후보 표시, chart는 코드 해석의 그래프 */
@@ -20,6 +21,8 @@ export interface Option {
   sources?: SourceRef[]
   ai?: boolean
   chart?: ChartSpec
+  /** 문장의 숫자가 나온 계산 결과 ID. 검수가 이 안에서만 숫자를 대조한다 */
+  basis?: string[]
 }
 
 /** 6절 2~5번. include(1번)와 apply(6번)는 선택지 없이 예/아니오다 */
