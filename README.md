@@ -80,10 +80,13 @@
 
 | 영역 | 선택 |
 |---|---|
-| 앱 틀 | Electron |
+| 앱 틀 | Electron 45 + electron-vite |
 | 화면 | React + TypeScript + Vite |
-| 문서 읽기 | `kordoc` |
-| 문서 고치기 | kordoc (HWPX), Claude API docx 스킬 (DOCX), 엑셀 라이브러리 (EXCEL) |
+| 화면 상태·애니메이션 | Zustand, Motion |
+| 보고서 미리보기 | react-markdown |
+| 문서 읽기 | `kordoc` 4.25.56 |
+| 문서 고치기 | kordoc `patchHwpx` (HWPX 먼저. DOCX·엑셀은 그 뒤) |
+| 설정·입력 검증 | Zod |
 | LLM | Claude API (`@anthropic-ai/sdk`) |
 | 테스트 | Vitest |
 | 설치 파일 | electron-builder (Windows) |

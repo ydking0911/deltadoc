@@ -116,8 +116,12 @@ gh pr create --title "[FEAT] 엑셀 수치 추출" --body-file pr.md --base main
 
 | 영역 | 선택 | 이유 |
 |---|---|---|
-| 앱 틀 | Electron | kordoc이 Node 라이브러리라 메인 프로세스에서 바로 부를 수 있다 |
+| 앱 틀 | Electron 45 + electron-vite | kordoc이 Node 라이브러리라 메인 프로세스에서 바로 부를 수 있다 (기획서 9.2절에서 확인) |
 | 화면 | React + TypeScript + Vite | |
+| 화면 상태 | Zustand | 커서 이벤트 큐, 패턴 후보, 사용자 선택 |
+| 커서 애니메이션 | Motion | 커서 이동, 읽은 칸 표시 |
+| 보고서 미리보기 | react-markdown | kordoc이 읽은 마크다운을 가운데 패널에 그린다 |
+| 설정·입력 검증 | Zod | 패턴 기준값, IPC 요청, LLM 응답 |
 | 문서 읽기 | `kordoc` (npm) `parse` | 수치 파일(xlsx·csv)과 보고서를 같은 함수로 읽는다 |
 | 문서 고치기 | HWPX: `kordoc` 의 `patchHwpx`·`patchBlocks` | 원본 서식을 두고 바뀐 글만 반영한다 (기획서 9.1절) |
 | LLM | Claude API (`@anthropic-ai/sdk`) | 항목 이름 맞추기와 문장 다듬기에만 쓴다 (4절) |
@@ -125,7 +129,10 @@ gh pr create --title "[FEAT] 엑셀 수치 추출" --body-file pr.md --base main
 | 설치 파일 | electron-builder (Windows) | |
 
 - **형식은 HWPX 하나를 먼저 끝까지 만든다.** DOCX(Claude API의 docx 스킬)와 XLSX(엑셀 라이브러리)는 HWPX가 저장까지 끝난 뒤에 순서대로 붙인다. 그 전에는 두 형식의 코드와 의존성을 넣지 않는다.
-- kordoc 버전은 `patchHwpx` 를 확인한 4.25.56 이상으로 고정한다.
+- kordoc 버전은 `patchHwpx` 를 확인한 4.25.56 으로 고정한다. 올릴 때는 `adapters/hwpx` 테스트를 다시 돌린다.
+- **kordoc은 선택 의존성 없이 설치한다.** 저장소 루트의 `.npmrc` 에 `omit=optional` 을 적는다. 선택 의존성은 OCR·PDF·이미지용이라 이 프로그램에 필요 없고, 그중 `onnxruntime-node` 하나가 294MB다.
+- kordoc은 메인 프로세스에서만 부른다. 화면과 preload에서는 import하지 않는다.
+- **kordoc에 넘기는 글은 줄바꿈을 LF로 바꿔서 넘긴다.** CRLF가 섞이면 고친 내용은 맞게 들어가도 `patchHwpx` 의 검증 결과가 "다름"으로 나온다. 줄바꿈 정리는 `adapters/kordoc` 에서 한다.
 - DB, 서버, Docker는 쓰지 않는다. 프로그램 하나가 사용자 PC에서 혼자 돈다.
 - 스택을 바꾸거나 큰 의존성을 추가할 때는 기획서의 결정 표에 한 줄을 남긴다.
 
