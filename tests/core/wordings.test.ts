@@ -59,11 +59,27 @@ describe('wordings', () => {
       ['flat:인건비', 'margin:영업이익', 'qoq:기타비용', 'qoq:영업외손익', 'qoq:영업이익', 'sign-flip:순이익', 'streak:기타비용'].sort(),
     )
     const labels = Object.fromEntries(Object.values(byCard).flat().map((o) => [o.id, o.label]))
-    expect(labels['sign-flip:순이익/A']).toBe('순이익은 -30백만원으로 적자 전환했습니다.')
+    expect(labels['sign-flip:순이익/A']).toBe('순이익은 30백만원 적자로 전환했습니다.')
     expect(labels['streak:기타비용/A']).toBe('기타비용은 3분기 연속 증가해 40백만원입니다.')
     expect(labels['flat:인건비/A']).toBe('인건비는 1,005백만원으로 전분기와 비슷한 수준입니다.')
-    expect(labels['qoq:영업외손익/A']).toBe('영업외손익은 전분기 대비 적자 폭이 90.0% 줄어든 -10백만원입니다.')
+    expect(labels['qoq:영업외손익/A']).toBe('영업외손익은 전분기 대비 적자 폭이 90.0% 줄어 10백만원 적자입니다.')
     expect(labels['margin:영업이익/A']).toBe('영업이익률은 7.2%에서 4.4%로 2.8%p 하락했습니다.')
+    const lines = Object.values(byCard).flat().map((o) => ({ location: o.id, before: '', after: o.label, basis: o.basis!, choiceIds: [o.id] }))
+    expect(reviewNumbers(lines, calc)).toEqual([])
+  })
+
+  it('이익 항목의 적자는 "N 적자"로, 다른 항목의 음수는 부호 그대로, 증감률은 천 단위 쉼표', () => {
+    const { calc, byCard } = optionsFor({
+      items: [
+        item('당기순손익', [-10, -20, -30, -40], { profit: true }), // 3분기 연속 감소 (적자 확대)
+        item('환산차이', [-10, -10.05]), // 이익 항목이 아님
+        item('기타비용', [4, 45]), // +1,025.0%
+      ],
+    })
+    const A = (id: string) => byCard[id]!.find((o) => o.id.endsWith('/A'))!.label
+    expect(A('streak:당기순손익')).toBe('당기순손익은 3분기 연속 감소해 40백만원 적자입니다.')
+    expect(A('flat:환산차이')).toBe('환산차이는 -10.1백만원으로 전분기와 비슷한 수준입니다.')
+    expect(A('qoq:기타비용')).toBe('기타비용은 전분기 대비 1,025.0% 증가한 45백만원입니다.')
     const lines = Object.values(byCard).flat().map((o) => ({ location: o.id, before: '', after: o.label, basis: o.basis!, choiceIds: [o.id] }))
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
