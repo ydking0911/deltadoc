@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { calculate } from '../../src/core/calculate'
-import { findPatterns, type ItemSeries } from '../../src/core/find-patterns'
+import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
 import { applyLines, blocks, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
@@ -89,6 +89,18 @@ describe('report-lines', () => {
   it('이번 기간이 이미 있는 표, 연도 붙은 머리(3Q24)는 건드리지 않는다', () => {
     expect(tableLines(q4, calc, pairs, periods)).toEqual([])
     expect(tableLines(q3.replace('| 2분기 | 3분기 |', '| 2Q24 | 3Q24 |'), calc, pairs, periods)).toEqual([])
+  })
+
+  it('이익률 행은 계산한 이익률과 %p로 채우고, 단위 글자(%pt)는 지난 칸을 따른다', () => {
+    const md = q3.replace('| 영업이익 | 38,400 | 37,700 | -1.8% |', '| 영업이익 | 38,400 | 37,700 | -1.8% |\n| 영업이익률 | 7.1% | 7.2% | +0.2%pt |')
+    const p = matchItems(numberNames(input), reportItemsFromMarkdown(md)).pairs
+    expect(p.find((x) => x.report === '영업이익률')).toMatchObject({ numbers: '영업이익률', how: 'same' })
+    const lines = tableLines(md, calc, p, periods)
+    expect(blocks(applyLines(md, lines))[2]).toContain('| 영업이익률 | 7.2% | 4.4% | -2.8%pt |')
+    expect(reviewNumbers(lines, calc)).toEqual([])
+    // 이익률 문장을 고치지 않으면 지난 이익률이 남은 것을 잡는다
+    const withPara = `${md}\n\n영업이익률은 7.2%입니다.\n`
+    expect(staleValues(withPara, tableLines(withPara, calc, p, periods), calc, '3Q', periods)).toContain('b8: 지난 값 "7.2%"가 남아 있다 (margin:영업이익률:3Q)')
   })
 
   it('증감률이 없으면(흑자 → 적자) 대비 칸에 지난 증감률을 남기지 않는다', () => {

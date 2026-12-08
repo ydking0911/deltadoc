@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { calculate } from '../src/core/calculate.ts'
 import { missingBasis, unmatchedNumbers } from '../src/core/check-numbers.ts'
-import { findPatterns } from '../src/core/find-patterns.ts'
+import { findPatterns, numberNames } from '../src/core/find-patterns.ts'
 import { interpret } from '../src/core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown } from '../src/core/match-items.ts'
 import { mentionedItems, paragraphLine, tableLines } from '../src/core/report-lines.ts'
@@ -25,7 +25,7 @@ const markdown = reportPath ? await readFile(reportPath, 'utf8') : undefined
 const unit = markdown && reportUnit(markdown)
 const input = unit ? scaleInput(loaded.input, unit) : loaded.input
 const aliases = JSON.parse(await readFile(path.join(root, 'config/item-aliases.json'), 'utf8')).groups as string[][]
-const pairs = markdown ? matchItems(input.items.map((s) => s.item), reportItemsFromMarkdown(markdown), aliases).pairs : []
+const pairs = markdown ? matchItems(numberNames(input), reportItemsFromMarkdown(markdown), aliases).pairs : []
 const cards = findPatterns({ ...input, mentioned: markdown ? mentionedItems(markdown, pairs) : [] }, thresholds)
 const options = interpret(cards, input)
 
