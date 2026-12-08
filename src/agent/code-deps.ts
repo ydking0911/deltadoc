@@ -6,7 +6,7 @@ import { checkSources, numberParagraphs, type SourceCandidate } from '../core/fi
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, type ItemPair } from '../core/match-items.ts'
-import { applyLines, blocks, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
+import { applyLines, blocks, compareReports, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { wordings } from '../core/wordings.ts'
@@ -91,13 +91,9 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     compose: async (selection, ids) => [paragraphLine(report, selection, ids, calc!.pairs)],
     review: (lines) => [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)],
     patch: (lines) => i.patch(applyLines(report, lines)),
-    async verify(output, lines) {
-      // 다시 읽은 결과에 고친 글이 모두 있는지 본다. 표 칸은 그 블록 안에서 본다
-      const got = blocks(await i.reread(output)).map(squash)
-      return lines.filter((l) => !got.some((b) => b.includes(squash(l.after)))).map((l) => `${l.location}: 결과 파일에 "${l.after}"가 없다`)
-    },
+    // 다시 읽은 결과가 기대한 결과(지난 보고서 + 수정 목록)와 블록·표 칸까지 같은지 본다. 고르지 않은 곳이 바뀌어도 잡는다
+    verify: async (output, lines) => compareReports(applyLines(report, lines), await i.reread(output)),
     ask: i.ask,
   }
 }
 
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
