@@ -117,7 +117,8 @@ export function paragraphLine(markdown: string, selection: Selection, choiceIds:
   }
   const topics = pairs.map((p) => p.report)
   const last = bs.findLastIndex((b) => topics.some((t) => startsWithTopic(b, t)))
-  return line(`b${last >= 0 ? last : bs.length - 1}+`, '', after, basis, choiceIds)
+  // 새 문단 위치에 항목 이름을 붙인다. 같은 항목(급변·이익률)은 한 문단으로 합치고, 다른 항목은 따로 넣는다
+  return line(`b${last >= 0 ? last : bs.length - 1}+${report}`, '', after, basis, choiceIds)
 }
 
 /** 같은 위치의 줄을 하나로 합친다 (영업이익 급변 카드와 이익률 카드가 같은 문단을 고칠 때) */
@@ -140,7 +141,7 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
   const bs = blocks(markdown)
   const inserts = new Map<number, string[]>()
   for (const l of lines) {
-    const m = /^b(\d+)(?::r(\d+):c(\d+)|(\+))?$/.exec(l.location)
+    const m = /^b(\d+)(?::r(\d+):c(\d+)|(\+.*))?$/.exec(l.location)
     const bi = Number(m?.[1])
     if (!m || bs[bi] === undefined) throw new Error(`${l.location}: 보고서에 없는 위치`)
     if (m[4]) {

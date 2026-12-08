@@ -77,8 +77,23 @@ describe('report-lines', () => {
   it('보고서에 문단이 없는 항목은 마지막 항목 문단 뒤에 새 문단으로 넣는다', () => {
     const cards = findPatterns({ ...input, mentioned: ['영업비용'] }, thresholds)
     const l = paragraphLine(q3, pickA(cards.find((c) => c.id === 'qoq:영업비용')!), ['q1'], pairs)
-    expect(l.location).toBe('b6+')
+    expect(l.location).toBe('b6+영업비용')
     expect(blocks(applyLines(q3, [l]))[7]).toBe('영업비용은 전분기 대비 4.9% 증가한 506,200백만원입니다.')
+  })
+
+  it('문단이 없는 항목이 여럿이면 항목마다 고른 순서대로 따로 문단을 만든다', () => {
+    const md = q3.replace(/영업수익은 전분기 대비[^\n]*\n\n/, '') // 영업수익 문단도 없는 보고서
+    const cards = findPatterns({ ...input, mentioned: ['영업비용', '영업수익'] }, thresholds)
+    const card = (id: string) => cards.find((c) => c.id === id)!
+    const lines = mergeLines([
+      paragraphLine(md, pickA(card('qoq:영업비용')), ['q1'], pairs),
+      paragraphLine(md, pickA(card('qoq:영업수익')), ['q2'], pairs),
+    ])
+    expect(lines.map((l) => l.location)).toEqual(['b5+영업비용', 'b5+영업수익'])
+    expect(blocks(applyLines(md, lines)).slice(6, 8)).toEqual([
+      '영업비용은 전분기 대비 4.9% 증가한 506,200백만원입니다.',
+      '영업수익은 전분기 대비 1.8% 증가한 529,500백만원입니다.',
+    ])
   })
 
   it('지난 글이 위치의 글과 다르면 반영하지 않는다', () => {
