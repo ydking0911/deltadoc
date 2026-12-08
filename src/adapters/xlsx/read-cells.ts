@@ -17,6 +17,17 @@ export interface Sheet {
 export async function readCells(path: string): Promise<Sheet[]> {
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.readFile(path)
+  return sheetsOf(workbook)
+}
+
+/** 파일 내용(바이트)에서 읽는다. 화면(브라우저)에서 넣은 파일용 */
+export async function loadCells(data: ArrayBuffer): Promise<Sheet[]> {
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(data)
+  return sheetsOf(workbook)
+}
+
+function sheetsOf(workbook: ExcelJS.Workbook): Sheet[] {
   return workbook.worksheets.map((ws) => {
     const cells: Cell[] = []
     ws.eachRow((row) =>
