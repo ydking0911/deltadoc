@@ -17,6 +17,9 @@ build/
 .env.*
 !.env.example
 
+# 실제 기업 공시 자료 (참고용, 커밋하지 않는다. 합성 데이터는 fixtures/ 에 둔다)
+data/
+
 # 테스트
 coverage/
 
