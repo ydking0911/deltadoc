@@ -3,11 +3,13 @@ import { createChoiceBroker } from '../../src/agent/choice-broker'
 import { MAX_REVIEW, runReport, type Deps } from '../../src/agent/run-report'
 import type { AgentEvent } from '../../src/shared/agent-events'
 import type { ChangeLine } from '../../src/shared/changes'
+import type { ChartSpec } from '../../src/shared/charts'
 import type { Card, ChoiceAnswer, ChoiceRequest } from '../../src/shared/choices'
 
+const chart: ChartSpec = { kind: 'bar-compare', title: '', series: [] }
 const cards: Card[] = [
-  { id: 'op', agent: 'calc', title: '영업이익 전분기 대비 -38.2%', evidence: ['opIncome'] },
-  { id: 'rev', agent: 'calc', title: '매출 전분기 대비 +1.8%', evidence: ['revenue'] },
+  { id: 'op', agent: 'calc', title: '영업이익 전분기 대비 -38.2%', evidence: ['opIncome'], chart },
+  { id: 'rev', agent: 'calc', title: '매출 전분기 대비 +1.8%', evidence: ['revenue'], chart },
 ]
 const tableLine: ChangeLine = { location: 'table', before: '37,700', after: '23,300', basis: ['c1'], choiceIds: [] }
 

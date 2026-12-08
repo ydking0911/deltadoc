@@ -1,20 +1,23 @@
 // 사용자 선택 요청(메인 → 화면)과 응답(화면 → 메인). 기획서 v0.2 6절.
 import type { AgentName } from './agent-events'
 import type { ChangeLine } from './changes'
+import type { ChartSpec } from './charts'
+import type { SourceRef } from './sources'
 
-/** 패턴 후보 카드. evidence는 근거가 되는 왼쪽 표의 행 ID */
+/** 패턴 후보 카드. evidence는 커서가 지나갈 왼쪽 표의 행 ID, chart의 점마다 원본 위치가 붙는다 */
 export interface Card {
   id: string
   agent: AgentName
   title: string
   evidence: string[]
+  chart: ChartSpec
 }
 
-/** 선택지 하나. source는 원인·전망 후보의 출처 문장, ai는 LLM이 낸 후보 표시 */
+/** 선택지 하나. sources는 근거가 되는 원본 위치(원인·전망은 문단, 해석은 셀), ai는 LLM이 낸 후보 표시 */
 export interface Option {
   id: string
   label: string
-  source?: string
+  sources?: SourceRef[]
   ai?: boolean
 }
 
