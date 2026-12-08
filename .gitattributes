@@ -1,0 +1,13 @@
+# 글 파일은 어느 컴퓨터에서 받아도 LF로 둔다 (CONVENTIONS 5절)
+* text=auto eol=lf
+
+# 문서·영상·그림은 글로 다루지 않는다
+*.hwpx binary
+*.hwp binary
+*.docx binary
+*.xlsx binary
+*.pdf binary
+*.mp4 binary
+*.png binary
+*.jpg binary
+*.ico binary
