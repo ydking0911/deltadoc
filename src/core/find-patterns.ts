@@ -1,0 +1,147 @@
+// 패턴 후보 규칙 (기획서 v0.2 5.1절). LLM이 "중요해 보이는 것"을 고르지 않는다.
+// 이번 분기 = quarters의 마지막 점. 후보는 기준을 크게 넘은 순으로 낸다.
+// 카드에는 계산식과 기준을 함께 둔다. 사용자가 카드만 보고 맞는지 확인할 수 있어야 한다.
+import type { ChartPoint } from '../shared/charts'
+import type { Card } from '../shared/choices'
+import { chooseChart, type ChartInput } from './choose-chart.ts'
+
+export interface Thresholds {
+  jumpPct: number // 급변: 증감률 절댓값이 이 값 이상
+  flatPct: number // 변동 없음: 증감률 절댓값이 이 값 미만
+  streak: number // 연속 증가·감소: 같은 방향 변화가 이 횟수 이상
+  marginPp: number // 이익률 변화: 절댓값이 이 %p 이상
+}
+// ponytail: 기본값은 여기 둔다. 사용자가 기준을 바꾸는 화면이 생기면 설정 파일로 옮긴다
+export const DEFAULT_THRESHOLDS: Thresholds = { jumpPct: 10, flatPct: 1, streak: 3, marginPp: 1 }
+
+export interface ItemSeries {
+  item: string
+  unit: string
+  /** 오래된 분기부터. 마지막이 이번 분기 */
+  quarters: ChartPoint[]
+  /** 전년 동기(또는 연간) 비교. 수치 파일에 있을 때만 */
+  yoy?: { before: ChartPoint; after: ChartPoint }
+  /** 이익 항목이면 흑자↔적자 전환을 본다 */
+  profit?: boolean
+}
+
+export interface PatternInput {
+  items: ItemSeries[]
+  /** 이익률을 계산할 항목 이름 (예: 영업수익, 영업이익) */
+  margin?: { revenue: string; profit: string }
+}
+
+interface Found {
+  score: number // 기준 대비 몇 배 넘었나. 정렬에만 쓴다
+  card: Card
+}
+
+const FIRST = Number.MAX_SAFE_INTEGER // 부호 전환은 기준값이 없으므로 항상 맨 앞
+const LAST = 0 // 변동 없음은 넘은 것이 아니므로 맨 뒤
+
+export function findPatterns(input: PatternInput, t: Thresholds = DEFAULT_THRESHOLDS): Card[] {
+  const found = input.items.flatMap((s) => itemPatterns(s, t))
+  const margin = input.margin && marginPattern(input.items, input.margin, t)
+  if (margin) found.push(margin)
+  return found.sort((a, b) => b.score - a.score).map((f) => f.card)
+}
+
+function itemPatterns(s: ItemSeries, t: Thresholds): Found[] {
+  const out: Found[] = []
+  const q = s.quarters
+  const before = q.at(-2)
+  const after = q.at(-1)
+  if (before && after) {
+    if (s.profit && Math.sign(before.value) * Math.sign(after.value) < 0) {
+      out.push(
+        found(FIRST, `sign-flip:${s.item}`, `${s.item} ${after.label} ${after.value < 0 ? '적자' : '흑자'} 전환`,
+          [`${before.label} ${num(before.value)} → ${after.label} ${num(after.value)}`, '기준: 부호가 바뀜'],
+          { pattern: 'sign-flip', item: s.item, unit: s.unit, points: q }),
+      )
+    }
+    const r = rate(before.value, after.value)
+    if (r !== null && Math.abs(r) >= t.jumpPct) {
+      out.push(
+        found(Math.abs(r) / t.jumpPct, `qoq:${s.item}`, `${s.item} 전분기 대비 ${change(s, before, after, r)}`,
+          [formula(before, after, r), `기준: 절댓값 ${t.jumpPct}% 이상`],
+          { pattern: 'qoq', item: s.item, unit: s.unit, before, after }),
+      )
+    } else if (r !== null && Math.abs(r) < t.flatPct) {
+      out.push(
+        found(LAST, `flat:${s.item}`, `${s.item} 전분기와 거의 같음 (${signed(r)}%)`,
+          [formula(before, after, r), `기준: 절댓값 ${t.flatPct}% 미만`],
+          { pattern: 'flat', item: s.item, unit: s.unit, before, after }),
+      )
+    }
+  }
+
+  if (s.yoy) {
+    const { before: b, after: a } = s.yoy
+    const r = rate(b.value, a.value)
+    if (r !== null && Math.abs(r) >= t.jumpPct) {
+      out.push(
+        found(Math.abs(r) / t.jumpPct, `yoy:${s.item}`, `${s.item} 전년 대비 ${change(s, b, a, r)}`,
+          [formula(b, a, r), `기준: 절댓값 ${t.jumpPct}% 이상`],
+          { pattern: 'yoy', item: s.item, unit: s.unit, before: b, after: a }),
+      )
+    }
+  }
+
+  const n = streak(q)
+  if (Math.abs(n) >= t.streak) {
+    const shown = q.slice(-Math.abs(n) - 1)
+    out.push(
+      found(Math.abs(n) / t.streak, `streak:${s.item}`, `${s.item} ${Math.abs(n)}분기 연속 ${n > 0 ? '증가' : '감소'}`,
+        [shown.map((p) => `${p.label} ${num(p.value)}`).join(n > 0 ? ' < ' : ' > '), `기준: ${t.streak}분기 이상`],
+        { pattern: 'streak', item: s.item, unit: s.unit, points: q }),
+    )
+  }
+  return out
+}
+
+function marginPattern(items: ItemSeries[], names: { revenue: string; profit: string }, t: Thresholds): Found | null {
+  const rev = items.find((s) => s.item === names.revenue)
+  const op = items.find((s) => s.item === names.profit)
+  if (!rev || !op || rev.quarters.length !== op.quarters.length) return null
+  if (rev.quarters.some((p) => p.value === 0)) return null
+  const margin: ChartPoint[] = rev.quarters.map((r, i) => {
+    const o = op.quarters[i]!
+    return { label: r.label, value: (o.value / r.value) * 100, sources: [...o.sources, ...r.sources] }
+  })
+  const a = margin.at(-2)
+  const b = margin.at(-1)
+  if (!a || !b) return null
+  const d = b.value - a.value
+  if (Math.abs(d) < t.marginPp) return null
+  return found(Math.abs(d) / t.marginPp, `margin:${op.item}`, `${op.item}률 ${a.value.toFixed(1)}% → ${b.value.toFixed(1)}%`,
+    [`${op.item} ÷ ${rev.item}: ${a.label} ${a.value.toFixed(1)}% → ${b.label} ${b.value.toFixed(1)}% (${signed(d)}%p)`, `기준: 절댓값 ${t.marginPp}%p 이상`],
+    { pattern: 'margin', unit: rev.unit, revenue: rev.quarters, margin })
+}
+
+/** 증감률(%). 이전 값이 0이거나 부호가 바뀌면 증감률이 뜻이 없으므로 null */
+export function rate(before: number, after: number): number | null {
+  if (before === 0 || Math.sign(before) * Math.sign(after) < 0) return null
+  return ((after - before) / Math.abs(before)) * 100
+}
+
+/** 마지막 변화와 같은 방향으로 이어진 변화 수. 증가면 양수, 감소면 음수 */
+export function streak(points: ChartPoint[]): number {
+  const dir = (i: number) => Math.sign(points[i]!.value - points[i - 1]!.value)
+  const last = points.length - 1
+  if (last < 1 || dir(last) === 0) return 0
+  let n = 0
+  for (let i = last; i >= 1 && dir(i) === dir(last); i--) n++
+  return dir(last) * n
+}
+
+const found = (score: number, id: string, title: string, evidence: string[], input: ChartInput): Found => ({
+  score,
+  card: { id, agent: 'find', title, evidence, chart: chooseChart(input) },
+})
+/** 이익 항목이 두 번 다 적자면 +/- 대신 적자 축소·확대로 적는다. "+91%"는 이익이 는 것처럼 읽힌다 */
+const change = (s: ItemSeries, b: ChartPoint, a: ChartPoint, r: number) =>
+  s.profit && b.value < 0 && a.value < 0 ? `적자 ${r > 0 ? '축소' : '확대'} ${Math.abs(r).toFixed(1)}%` : `${signed(r)}%`
+const num = (v: number) => v.toLocaleString('ko-KR')
+const signed = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`
+const formula = (b: ChartPoint, a: ChartPoint, r: number) =>
+  `(${a.label} ${num(a.value)} − ${b.label} ${num(b.value)}) ÷ ${num(Math.abs(b.value))} = ${signed(r)}%`

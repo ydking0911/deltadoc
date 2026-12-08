@@ -11,7 +11,7 @@ import type { SourceRef } from '../src/shared/sources'
 interface Preview {
   file: string
   sheet: Sheet
-  cards: { id: string; title: string; chart: ChartSpec }[]
+  cards: { id: string; title: string; evidence: string[]; chart: ChartSpec }[]
 }
 
 function App() {
@@ -41,14 +41,14 @@ function App() {
       </section>
       <section style={{ overflow: 'auto', padding: 16, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, alignContent: 'start' }}>
         {data.cards.map((c) => (
-          <Card key={c.id} id={c.id} title={c.title} chart={c.chart} active={picked?.card === c.id} onPick={setPicked} />
+          <Card key={c.id} id={c.id} title={c.title} evidence={c.evidence} chart={c.chart} active={picked?.card === c.id} onPick={setPicked} />
         ))}
       </section>
     </div>
   )
 }
 
-function Card({ id, title, chart, active, onPick }: { id: string; title: string; chart: ChartSpec; active: boolean; onPick: (p: { card: string; sources: SourceRef[] }) => void }) {
+function Card({ id, title, evidence, chart, active, onPick }: { id: string; title: string; evidence: string[]; chart: ChartSpec; active: boolean; onPick: (p: { card: string; sources: SourceRef[] }) => void }) {
   const pick = useCallback((sources: SourceRef[]) => onPick({ card: id, sources }), [id, onPick])
   return (
     <article style={{ background: '#fff', borderRadius: 8, padding: '12px 12px 4px', boxShadow: `0 0 0 1px ${active ? '#257de0' : 'rgba(11,11,11,0.10)'}` }}>
@@ -56,6 +56,9 @@ function Card({ id, title, chart, active, onPick }: { id: string; title: string;
         <strong style={{ fontSize: 14 }}>{title}</strong>
         <span style={{ fontSize: 11, color: COLORS.ink2, whiteSpace: 'nowrap' }}>{chart.kind}</span>
       </div>
+      {evidence.map((e) => (
+        <div key={e} style={{ fontSize: 11, color: COLORS.ink2, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{e}</div>
+      ))}
       <ChartView spec={chart} height={chart.kind === 'bar-line' ? 260 : chart.kind === 'stacked-100' ? 120 : 200} onPick={pick} />
     </article>
   )
