@@ -41,6 +41,9 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const [ca, cb] = shifted.slice(-2)
     // 음수를 괄호로 쓰는 표(실제 IR의 "(1,917)")면 따라 쓴다
     const paren = rows.some((r) => r.some((x) => /^\([\d,.]+\)$/.test(x)))
+    // "적자전환"·"적자지속" 같은 말 표기. 표에 있으면 띄어쓰기까지 따르고, 둘 다 적자인 대비 칸도 말로 쓴다
+    const said = rows.flat().find((x) => /^(적자|흑자)\s?(전환|지속)$/.test(x))
+    const word = (a: string, b: string) => `${a}${said?.includes(' ') ? ' ' : ''}${b}`
 
     head.forEach((h, c) => {
       if (!next[c]) return
@@ -60,15 +63,19 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
             : head[c]?.includes('대비') && ca !== undefined && cb !== undefined
               ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${next[ca]}→${next[cb]}`
               : undefined
+        const [b0, b1] = ca !== undefined && cb !== undefined ? [ca, cb].map((k) => value(`value:${pair.numbers}:${next[k]}`)) : []
+        if (said && id?.startsWith('rate:') && b0 && b1 && b0.value < 0 && b1.value < 0) {
+          out.push(line(`b${bi}:r${ri}:c${c}`, cell, word('적자', '지속'), [b0.id, b1.id]))
+          return
+        }
         const v = id && value(id)
         // 단위 글자는 지난 칸을 따른다 (실제 IR은 "%pt")
         const suffix = v && v.unit.startsWith('%') ? (cell.match(/%\w*$/)?.[0] ?? v.unit) : ''
         if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, suffix, paren), [v.id]))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
-          const [b0, b1] = [ca, cb].map((k) => value(`value:${pair.numbers}:${next[k!]}`))
           const flip = b0 && b1 && Math.sign(b0.value) * Math.sign(b1.value) < 0
-          out.push(line(`b${bi}:r${ri}:c${c}`, cell, flip ? `${b1.value < 0 ? '적자' : '흑자'} 전환` : '-', flip ? [b0.id, b1.id] : []))
+          out.push(line(`b${bi}:r${ri}:c${c}`, cell, flip ? word(b1.value < 0 ? '적자' : '흑자', '전환') : '-', flip ? [b0.id, b1.id] : []))
         }
       })
     })

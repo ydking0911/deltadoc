@@ -103,10 +103,17 @@ describe('report-lines', () => {
     expect(staleValues(withPara, tableLines(withPara, calc, p, periods), calc, '3Q', periods)).toContain('b8: 지난 값 "7.2%"가 남아 있다 (margin:영업이익률:3Q)')
   })
 
+  it('표에 "적자 지속" 같은 말 표기가 있으면 띄어쓰기까지 따르고, 둘 다 적자인 대비 칸도 말로 쓴다', () => {
+    const loss: InterpretInput = { items: [item('영업이익', [-1_000, -2_000, -500], { profit: true }), item('영업수익', [542_300, 520_100, -100])] }
+    const md = q3.replace('| 영업이익 | 38,400 | 37,700 | -1.8% |', '| 영업이익 | -1,000 | -2,000 | 적자 지속 |')
+    const cell = (loc: string) => tableLines(md, calculate(loss), pairs, periods).find((l) => l.location === loc)?.after
+    expect([cell('b2:r4:c3'), cell('b2:r2:c3')]).toEqual(['적자 지속', '적자 전환'])
+  })
+
   it('증감률이 없으면(흑자 → 적자) 대비 칸에 지난 증감률을 남기지 않는다', () => {
     const flip: InterpretInput = { items: [item('영업이익', [38_400, 37_700, -5_000], { profit: true })] }
     const c = calculate(flip)
     const cellOf = (ls: ReturnType<typeof tableLines>) => ls.find((l) => l.location === 'b2:r4:c3')
-    expect(cellOf(tableLines(q3, c, pairs, periods))).toMatchObject({ before: '-1.8%', after: '적자 전환', basis: ['value:영업이익:3Q', 'value:영업이익:4Q'] })
+    expect(cellOf(tableLines(q3, c, pairs, periods))).toMatchObject({ before: '-1.8%', after: '적자전환', basis: ['value:영업이익:3Q', 'value:영업이익:4Q'] })
   })
 })
