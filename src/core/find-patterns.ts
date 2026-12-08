@@ -32,6 +32,8 @@ export interface PatternInput {
   margin?: { revenue: string; profit: string }
   /** 기간 단위. 카드 문구('전분기 대비', '3분기 연속')에 쓴다. 기본 분기 */
   period?: Period
+  /** 지난 분기 보고서 문장에 나온 항목(수치 파일 이름). 급변이 아니어도 전분기 대비 카드를 낸다. 안 내면 그 문장에 지난 값이 남는다 */
+  mentioned?: string[]
 }
 
 export type Period = '분기' | '년'
@@ -46,13 +48,13 @@ const FIRST = Number.MAX_SAFE_INTEGER // 부호 전환은 기준값이 없으므
 const LAST = 0 // 변동 없음은 넘은 것이 아니므로 맨 뒤
 
 export function findPatterns(input: PatternInput, t: Thresholds): Card[] {
-  const found = input.items.flatMap((s) => itemPatterns(s, t, input.period ?? '분기'))
+  const found = input.items.flatMap((s) => itemPatterns(s, t, input.period ?? '분기', input.mentioned?.includes(s.item) ?? false))
   const margin = input.margin && marginPattern(input.items, input.margin, t)
   if (margin) found.push(margin)
   return found.sort((a, b) => b.score - a.score).map((f) => f.card)
 }
 
-function itemPatterns(s: ItemSeries, t: Thresholds, period: Period): Found[] {
+function itemPatterns(s: ItemSeries, t: Thresholds, period: Period, mentioned: boolean): Found[] {
   const out: Found[] = []
   const q = s.periods
   const before = q.at(-2)
@@ -78,6 +80,13 @@ function itemPatterns(s: ItemSeries, t: Thresholds, period: Period): Found[] {
         found(LAST, `flat:${s.item}`, `${s.item} ${prev(period)}와 거의 같음 (${signed(r)}%)`,
           [formula(before, after, r), `기준: 절댓값 ${t.flatPct}% 미만`],
           { pattern: 'flat', item: s.item, unit: s.unit, before, after },
+          [...values(s.item, before, after), calcId('rate', s.item, span(before, after))]),
+      )
+    } else if (r !== null && mentioned) {
+      out.push(
+        found(LAST, `qoq:${s.item}`, `${s.item} ${prev(period)} 대비 ${change(s, before, after, r)}`,
+          [formula(before, after, r), '기준: 지난 보고서에 이 항목 문장이 있음'],
+          { pattern: 'qoq', item: s.item, unit: s.unit, before, after },
           [...values(s.item, before, after), calcId('rate', s.item, span(before, after))]),
       )
     }
