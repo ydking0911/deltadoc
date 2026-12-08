@@ -122,7 +122,7 @@ gh pr create --title "[FEAT] 엑셀 수치 추출" --body-file pr.md --base main
 | 커서 애니메이션 | Motion | 커서 이동, 읽은 칸 표시 |
 | 보고서 미리보기 | react-markdown | kordoc이 읽은 마크다운을 가운데 패널에 그린다 |
 | 카드 그래프 | ECharts (래퍼 없이 직접) | 원·박스플롯·폭포를 기본 지원하고, 클릭으로 원본 셀과 잇는다 (기획서 5.3절, D24). 축 하나에 두 척도를 겹치지 않는다(이익률은 위·아래 두 칸). `renderer` 에서만 쓴다 |
-| 수치 파일 읽기 | exceljs | 값마다 셀 주소(시트!셀)를 그대로 둔다. kordoc은 표를 마크다운으로 바꾸며 주소를 잃는다. `adapters/xlsx` 에서만 쓴다 |
+| 수치 파일 읽기 | exceljs | 값마다 셀 주소(시트!셀)를 그대로 둔다. kordoc은 표를 마크다운으로 바꾸며 주소를 잃는다. `adapters/xlsx` 에서만 쓴다. CSV는 `adapters/csv` 가 같은 셀 주소 모양(B12)으로 읽는다 |
 | 설정·입력 검증 | Zod | 패턴 기준값, IPC 요청, LLM 응답 |
 | 문서 읽기 | `kordoc` (npm) `parse` | 보고서를 읽는다 |
 | 문서 고치기 | HWPX: `kordoc` 의 `patchHwpx`·`patchBlocks` | 원본 서식을 두고 바뀐 글만 반영한다 (기획서 9.1절) |

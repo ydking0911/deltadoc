@@ -38,6 +38,7 @@ export function formatValue(value: number, unit: string): string {
 }
 
 const compact = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 })
+const short = (v: number, unit: string) => (unit === '%' ? `${v.toFixed(1)}%` : compact.format(v))
 const text = { color: COLORS.ink2, fontSize: 11, fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' }
 const categoryAxis = (labels: string[], gridIndex = 0, show = true) => ({
   type: 'category' as const,
@@ -45,7 +46,8 @@ const categoryAxis = (labels: string[], gridIndex = 0, show = true) => ({
   data: labels,
   axisLine: { lineStyle: { color: COLORS.axis } },
   axisTick: { show: false },
-  axisLabel: { ...text, show },
+  // 이름을 건너뛰지 않고 모두 보인다. 긴 이름은 마지막 띄어쓰기에서 줄을 바꾼다 (영업비용\n증가)
+  axisLabel: { ...text, show, interval: 0, formatter: (v: string) => (v.length > 6 ? v.replace(/ (?=\S+$)/, '\n') : v) },
 })
 const valueAxis = (unit: string, gridIndex = 0, splitNumber?: number) => ({
   type: 'value' as const,
@@ -109,7 +111,7 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
               ...text,
               color: COLORS.ink,
               formatter: (p: { dataIndex: number; value: unknown }) =>
-                spec.kind === 'bar-compare' || p.dataIndex === labels.length - 1 ? compact.format(Number(p.value)) : '',
+                spec.kind === 'bar-compare' || p.dataIndex === labels.length - 1 ? short(Number(p.value), unit) : '',
             },
           },
         ],

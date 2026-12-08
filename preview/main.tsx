@@ -1,4 +1,4 @@
-// 카드 그래프 미리보기. 왼쪽은 원본 엑셀 시트, 오른쪽은 카드.
+// 카드 그래프 미리보기. 왼쪽은 원본 시트, 오른쪽은 패턴 카드와 해석 후보.
 // 그래프를 누르면 그 값의 원본 셀이 왼쪽에서 강조된다 (기획서 D23).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -6,12 +6,14 @@ import type { Cell, Sheet } from '../src/adapters/xlsx/read-cells'
 import { ChartView } from '../src/renderer/charts/ChartView'
 import { COLORS } from '../src/renderer/charts/to-echarts'
 import type { ChartSpec } from '../src/shared/charts'
+import type { Option } from '../src/shared/choices'
 import type { SourceRef } from '../src/shared/sources'
 
 interface Preview {
   file: string
   sheet: Sheet
   cards: { id: string; title: string; evidence: string[]; chart: ChartSpec }[]
+  options: Record<string, Option[]>
 }
 
 function App() {
@@ -41,14 +43,14 @@ function App() {
       </section>
       <section style={{ overflow: 'auto', padding: 16, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, alignContent: 'start' }}>
         {data.cards.map((c) => (
-          <Card key={c.id} id={c.id} title={c.title} evidence={c.evidence} chart={c.chart} active={picked?.card === c.id} onPick={setPicked} />
+          <Card key={c.id} id={c.id} title={c.title} evidence={c.evidence} chart={c.chart} options={data.options[c.id] ?? []} active={picked?.card === c.id} onPick={setPicked} />
         ))}
       </section>
     </div>
   )
 }
 
-function Card({ id, title, evidence, chart, active, onPick }: { id: string; title: string; evidence: string[]; chart: ChartSpec; active: boolean; onPick: (p: { card: string; sources: SourceRef[] }) => void }) {
+function Card({ id, title, evidence, chart, options, active, onPick }: { id: string; title: string; evidence: string[]; chart: ChartSpec; options: Option[]; active: boolean; onPick: (p: { card: string; sources: SourceRef[] }) => void }) {
   const pick = useCallback((sources: SourceRef[]) => onPick({ card: id, sources }), [id, onPick])
   return (
     <article style={{ background: '#fff', borderRadius: 8, padding: '12px 12px 4px', boxShadow: `0 0 0 1px ${active ? '#257de0' : 'rgba(11,11,11,0.10)'}` }}>
@@ -60,6 +62,22 @@ function Card({ id, title, evidence, chart, active, onPick }: { id: string; titl
         <div key={e} style={{ fontSize: 11, color: COLORS.ink2, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{e}</div>
       ))}
       <ChartView spec={chart} height={chart.kind === 'bar-line' ? 260 : chart.kind === 'stacked-100' ? 120 : 200} onPick={pick} />
+      {options.length > 0 && (
+        <div style={{ borderTop: `1px solid ${COLORS.grid}`, padding: '8px 0' }}>
+          <div style={{ fontSize: 11, color: COLORS.ink2 }}>해석 후보 (코드 계산) · 문장을 누르면 근거 셀 전체가 강조됩니다</div>
+          {options.map((o) => (
+            <div key={o.id} style={{ marginTop: 8 }}>
+              <button
+                onClick={() => pick(o.sources ?? [])}
+                style={{ all: 'unset', cursor: 'pointer', fontSize: 13, lineHeight: 1.5, display: 'block' }}
+              >
+                {o.label}
+              </button>
+              {o.chart && <ChartView spec={o.chart} height={170} onPick={pick} />}
+            </div>
+          ))}
+        </div>
+      )}
     </article>
   )
 }
