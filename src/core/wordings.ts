@@ -4,6 +4,7 @@
 import type { Card, Option } from '../shared/choices'
 import type { CalcResult } from './calculate.ts'
 import { splitCardId, type Period } from './find-patterns.ts'
+import { num } from './units.ts'
 
 /**
  * 카드 하나의 A·B 문장. name은 보고서에 쓸 항목 이름(항목 맞추기 결과), 없으면 수치 파일 이름에서 괄호를 뺀다.
@@ -97,4 +98,3 @@ export function josa(word: string, a: string, b: string): string {
   return a
 }
 
-const num = (v: number) => v.toLocaleString('ko-KR')
