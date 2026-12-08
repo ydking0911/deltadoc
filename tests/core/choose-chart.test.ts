@@ -7,7 +7,7 @@ let cell = 0
 const p = (label: string, value: number): ChartPoint => ({
   label,
   value,
-  source: { file: 'numbers', at: `손익!B${++cell}`, text: value.toLocaleString('en-US') },
+  sources: [{ file: 'numbers', at: `손익!B${++cell}`, text: value.toLocaleString('en-US') }],
 })
 const quarters = (values: number[], year = '24') => values.map((v, i) => p(`${year}.${i + 1}Q`, v))
 
@@ -27,12 +27,12 @@ describe('chooseChart', () => {
     expect(kindOf({ pattern: 'sign-flip', item: '당기순이익', unit: '백만원', points: quarters([120, -40]) })).toBe('bar-zero')
   })
 
-  it('이익률 변화는 매출 막대(왼쪽)와 이익률 꺾은선(오른쪽)을 함께 그린다', () => {
+  it('이익률 변화는 매출 막대(위 칸)와 이익률 꺾은선(아래 칸)으로 나눠 그린다 — 이중 축을 쓰지 않는다', () => {
     const spec = chooseChart({ pattern: 'margin', unit: '백만원', revenue: quarters([520_100, 529_500]), margin: quarters([7.2, 4.4]) })
     expect(spec.kind).toBe('bar-line')
-    expect(spec.series.map((s) => [s.unit, s.axis])).toEqual([
-      ['백만원', 'left'],
-      ['%', 'right'],
+    expect(spec.series.map((s) => [s.unit, s.panel])).toEqual([
+      ['백만원', 'top'],
+      ['%', 'bottom'],
     ])
   })
 
@@ -109,7 +109,7 @@ describe('chooseChart', () => {
     ]
     for (const input of inputs) {
       for (const point of chooseChart(input).series.flatMap((s) => s.points)) {
-        expect(point.source.at).toMatch(/^손익!B\d+$/)
+        expect(point.sources[0]!.at).toMatch(/^손익!B\d+$/)
       }
     }
   })

@@ -1,0 +1,293 @@
+// ChartSpec → ECharts 설정. 색과 선 굵기는 dataviz 기준(밝은 화면)을 따른다:
+// 막대 24px 이하·끝 4px 둥글게, 선 2px, 점 8px + 2px 흰 테두리, 실선 머리카락 격자, 글자는 글자 색.
+// 축 하나에 두 척도를 겹치지 않는다. 이익률(bar-line)은 위·아래 두 칸으로 나눈다.
+import type { EChartsOption } from 'echarts'
+import type { ChartPoint, ChartSpec } from '../../shared/charts'
+import type { SourceRef } from '../../shared/sources'
+
+export const COLORS = {
+  categorical: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
+  up: '#257de0',
+  down: '#ec4647', // 감소·적자 (파랑↔빨강 대비)
+  total: '#1757ac', // 폭포의 시작·끝
+  ink: '#191919',
+  ink2: '#666666',
+  grid: '#e7e7e7',
+  axis: '#c2c2c2',
+  surface: '#ffffff',
+}
+
+/** 클릭한 칸의 원본 위치를 되찾기 위한 표시. [계열, 점]. 박스플롯은 상자 하나가 모든 점이다 */
+type Ref = [number, number]
+interface Item {
+  value: number | number[]
+  name?: string
+  ref: Ref
+  itemStyle?: Record<string, unknown>
+}
+
+export function sourcesAt(spec: ChartSpec, ref: Ref | undefined): SourceRef[] {
+  if (spec.kind === 'box') return spec.series.flatMap((s) => s.points.flatMap((p) => p.sources))
+  if (!ref) return []
+  return spec.series[ref[0]]?.points[ref[1]]?.sources ?? []
+}
+
+export function formatValue(value: number, unit: string): string {
+  if (unit === '%') return `${value.toFixed(1)}%`
+  return `${value.toLocaleString('ko-KR')} ${unit}`
+}
+
+const compact = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 })
+const text = { color: COLORS.ink2, fontSize: 11, fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' }
+const categoryAxis = (labels: string[], gridIndex = 0, show = true) => ({
+  type: 'category' as const,
+  gridIndex,
+  data: labels,
+  axisLine: { lineStyle: { color: COLORS.axis } },
+  axisTick: { show: false },
+  axisLabel: { ...text, show },
+})
+const valueAxis = (unit: string, gridIndex = 0, splitNumber?: number) => ({
+  type: 'value' as const,
+  gridIndex,
+  splitNumber,
+  axisLabel: { ...text, formatter: (v: number) => (unit === '%' ? `${v}%` : compact.format(v)) },
+  splitLine: { lineStyle: { color: COLORS.grid, width: 1, type: 'solid' as const } },
+})
+const barStyle = (value: number, color: string) => ({
+  color,
+  borderRadius: value < 0 ? [0, 0, 4, 4] : [4, 4, 0, 0], // 기준선 쪽은 각지게, 끝은 둥글게
+})
+const lineSeries = (name: string, data: Item[], color: string, extra: Record<string, unknown> = {}) => ({
+  type: 'line' as const,
+  name,
+  data,
+  lineStyle: { width: 2, color, cap: 'round' as const, join: 'round' as const },
+  itemStyle: { color, borderColor: COLORS.surface, borderWidth: 2 },
+  symbol: 'circle',
+  symbolSize: 8,
+  ...extra,
+})
+const items = (points: ChartPoint[], s: number, style?: (p: ChartPoint) => Record<string, unknown>): Item[] =>
+  points.map((p, i) => ({ value: p.value, name: p.label, ref: [s, i], ...(style ? { itemStyle: style(p) } : {}) }))
+
+export function toEChartsOption(spec: ChartSpec): EChartsOption {
+  const base: EChartsOption = {
+    animationDuration: 600,
+    textStyle: text,
+    grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+  }
+  const [first] = spec.series
+  if (!first) return base
+  const unit = first.unit
+  const labels = first.points.map((p) => p.label)
+  const tooltip = (trigger: 'item' | 'axis') => ({
+    trigger,
+    ...(trigger === 'axis' ? { axisPointer: { type: 'line' as const, lineStyle: { color: COLORS.axis } } } : {}),
+    valueFormatter: (v: unknown) => (typeof v === 'number' ? formatValue(v, unit) : String(v)),
+  })
+
+  switch (spec.kind) {
+    case 'bar-compare':
+    case 'bar':
+    case 'bar-zero':
+      return {
+        ...base,
+        tooltip: tooltip('item'),
+        xAxis: categoryAxis(labels),
+        yAxis: valueAxis(unit),
+        series: [
+          {
+            type: 'bar',
+            name: first.name,
+            barMaxWidth: 24,
+            data: items(first.points, 0, (p) => barStyle(p.value, p.value < 0 ? COLORS.down : COLORS.up)),
+            // 막대 2개 비교는 두 값을 직접 적고, 그 밖에는 마지막 값만 적는다
+            label: {
+              show: true,
+              position: 'top',
+              ...text,
+              color: COLORS.ink,
+              formatter: (p: { dataIndex: number; value: unknown }) =>
+                spec.kind === 'bar-compare' || p.dataIndex === labels.length - 1 ? compact.format(Number(p.value)) : '',
+            },
+          },
+        ],
+      }
+
+    case 'line':
+    case 'season-lines':
+      return {
+        ...base,
+        tooltip: tooltip('axis'),
+        ...(spec.series.length > 1
+          ? { legend: { top: 0, right: 0, textStyle: text, icon: 'roundRect', itemWidth: 12, itemHeight: 2 } }
+          : {}),
+        xAxis: categoryAxis(labels),
+        yAxis: valueAxis(unit),
+        series: spec.series.map((s, si) =>
+          lineSeries(s.name, items(s.points, si), COLORS.categorical[si]!, {
+            endLabel: { show: true, ...text, color: COLORS.ink, formatter: (p: { value: unknown }) => compact.format(Number(p.value)) },
+          }),
+        ),
+      }
+
+    case 'bar-line': {
+      const top = spec.series.findIndex((s) => s.panel === 'top')
+      const bottom = spec.series.findIndex((s) => s.panel === 'bottom')
+      const [t, b] = [spec.series[top]!, spec.series[bottom]!]
+      return {
+        ...base,
+        tooltip: tooltip('item'),
+        grid: [
+          { left: 8, right: 16, top: 22, height: '32%', containLabel: true },
+          { left: 8, right: 16, bottom: 8, height: '32%', containLabel: true },
+        ],
+        // 칸 제목. 축 이름 대신 칸 위에 따로 둔다
+        title: [
+          { text: `${t.name} (${t.unit})`, left: 0, top: 0, textStyle: { ...text, fontWeight: 400 } },
+          { text: `${b.name} (%)`, left: 0, top: '50%', textStyle: { ...text, fontWeight: 400 } },
+        ],
+        xAxis: [categoryAxis(labels, 0, false), categoryAxis(labels, 1)],
+        yAxis: [valueAxis(t.unit, 0, 3), { ...valueAxis(b.unit, 1, 3), scale: true }],
+        series: [
+          {
+            type: 'bar',
+            name: t.name,
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            barMaxWidth: 24,
+            data: items(t.points, top, (p) => barStyle(p.value, COLORS.up)),
+            tooltip: { valueFormatter: (v: unknown) => formatValue(Number(v), t.unit) },
+          },
+          lineSeries(b.name, items(b.points, bottom), COLORS.categorical[1]!, {
+            xAxisIndex: 1,
+            yAxisIndex: 1,
+            tooltip: { valueFormatter: (v: unknown) => formatValue(Number(v), '%') },
+            endLabel: { show: true, ...text, color: COLORS.ink, formatter: (p: { value: unknown }) => `${Number(p.value).toFixed(1)}%` },
+          }),
+        ],
+      }
+    }
+
+    case 'waterfall': {
+      // 시작값 → 증감들 → 끝값. 투명한 받침 막대 위에 증감 막대를 쌓는다
+      const pts = first.points
+      const last = pts.length - 1
+      let running = 0
+      const baseData: number[] = []
+      const shown: Item[] = []
+      pts.forEach((p, i) => {
+        const total = i === 0 || i === last
+        if (total) {
+          baseData.push(0)
+          running = p.value
+        } else {
+          baseData.push(p.value < 0 ? running + p.value : running)
+          running += p.value
+        }
+        const color = total ? COLORS.total : p.value < 0 ? COLORS.down : COLORS.up
+        shown.push({ value: Math.abs(p.value), name: p.label, ref: [0, i], itemStyle: { color, borderRadius: 4 } })
+      })
+      return {
+        ...base,
+        tooltip: {
+          trigger: 'item',
+          formatter: (p: unknown) => {
+            const { dataIndex } = p as { dataIndex: number }
+            const pt = pts[dataIndex]!
+            const signed = dataIndex === 0 || dataIndex === last ? '' : pt.value > 0 ? '+' : ''
+            return `${pt.label}<br/><b>${signed}${formatValue(pt.value, unit)}</b>`
+          },
+        },
+        xAxis: categoryAxis(pts.map((p) => p.label)),
+        yAxis: valueAxis(unit),
+        series: [
+          { type: 'bar', stack: 'w', silent: true, data: baseData, itemStyle: { color: 'transparent' }, tooltip: { show: false } },
+          {
+            type: 'bar',
+            stack: 'w',
+            name: first.name,
+            barMaxWidth: 24,
+            data: shown,
+            label: {
+              show: true,
+              position: 'top',
+              ...text,
+              color: COLORS.ink,
+              formatter: (p: { dataIndex: number }) => {
+                const v = pts[p.dataIndex]!.value
+                const totalBar = p.dataIndex === 0 || p.dataIndex === last
+                return `${!totalBar && v > 0 ? '+' : ''}${compact.format(v)}`
+              },
+            },
+          },
+        ],
+      }
+    }
+
+    case 'pie':
+      return {
+        ...base,
+        tooltip: { trigger: 'item', formatter: '{b}<br/><b>{d}%</b>' },
+        series: [
+          {
+            type: 'pie',
+            radius: ['0%', '48%'], // 좁은 옆 칸에서도 바깥 이름표가 잘리지 않게
+            center: ['50%', '54%'],
+            percentPrecision: 1,
+            itemStyle: { borderColor: COLORS.surface, borderWidth: 2 },
+            label: { ...text, color: COLORS.ink, formatter: '{b}\n{d}%', overflow: 'none' }, // 이름과 비율을 직접 적는다
+            labelLine: { lineStyle: { color: COLORS.axis } },
+            data: first.points.map((p, i) => ({
+              value: p.value,
+              name: p.label,
+              ref: [0, i] as Ref,
+              itemStyle: { color: COLORS.categorical[i] },
+            })),
+          },
+        ],
+      }
+
+    case 'stacked-100': {
+      const sum = first.points.reduce((a, p) => a + p.value, 0)
+      return {
+        ...base,
+        tooltip: { trigger: 'item', valueFormatter: (v: unknown) => `${Number(v).toFixed(1)}%` },
+        legend: { top: 0, left: 0, textStyle: text, itemWidth: 10, itemHeight: 10 },
+        grid: { left: 8, right: 16, top: 32, bottom: 8, containLabel: true },
+        xAxis: { type: 'value', max: 100, axisLabel: { ...text, formatter: '{value}%' }, splitLine: { show: false } },
+        yAxis: { type: 'category', data: [spec.title], show: false },
+        series: first.points.map((p, i) => ({
+          type: 'bar' as const,
+          stack: 'share',
+          name: p.label,
+          barMaxWidth: 28,
+          itemStyle: { color: COLORS.categorical[i], borderColor: COLORS.surface, borderWidth: 2 },
+          data: [{ value: (p.value / sum) * 100, ref: [0, i] as Ref }],
+        })),
+      }
+    }
+
+    case 'box': {
+      const v = first.points.map((p) => p.value).sort((a, b) => a - b)
+      const q = (f: number) => {
+        const i = (v.length - 1) * f
+        return v[Math.floor(i)]! + (v[Math.ceil(i)]! - v[Math.floor(i)]!) * (i - Math.floor(i))
+      }
+      return {
+        ...base,
+        tooltip: { trigger: 'item' },
+        xAxis: categoryAxis([first.name]),
+        yAxis: valueAxis(unit),
+        series: [
+          {
+            type: 'boxplot',
+            itemStyle: { color: '#cce3fd', borderColor: COLORS.up, borderWidth: 2 },
+            data: [[v[0]!, q(0.25), q(0.5), q(0.75), v[v.length - 1]!]],
+          },
+        ],
+      }
+    }
+  }
+}

@@ -35,8 +35,8 @@ export function chooseChart(input: ChartInput): ChartSpec {
         kind: 'bar-line',
         title: '매출과 영업이익률',
         series: [
-          { name: '매출', unit: input.unit, points: input.revenue, axis: 'left' },
-          { name: '영업이익률', unit: '%', points: input.margin, axis: 'right' },
+          { name: '매출', unit: input.unit, points: input.revenue, panel: 'top' },
+          { name: '영업이익률', unit: '%', points: input.margin, panel: 'bottom' },
         ],
       }
     case 'contribution':
