@@ -136,7 +136,11 @@ export async function runReport<L extends { rows: string[] }, M, C>(
         }
         const lines = await deps.compose(selection, ids, 1)
         for (const line of lines) cursor('edit', { panel: 'report', target: line.location })
-        const apply = await ask({ kind: 'apply', cardId: card.id, lines })
+        // 반영 전에 이 카드가 고치는 곳만 검수해 보여준다. 직접 쓴 문장의 틀린 숫자는 다시 만들어도 같으므로 사용자가 고쳐야 한다
+        for (const line of lines) cursor('review', { panel: 'report', target: line.location })
+        const here = new Set(lines.map((l) => l.location))
+        const problems = deps.review(mergeLines([...deps.tableLines(calc), ...approved, ...lines])).filter((p) => here.has(p.slice(0, p.indexOf(':'))))
+        const apply = await ask({ kind: 'apply', cardId: card.id, lines, problems })
         if (pickOf(apply.answer) === 'yes') {
           ids.push(apply.id)
           approved.push(...lines)
@@ -193,6 +197,7 @@ function pickOf(answer: ChoiceAnswer): string | undefined {
 function isValid(request: ChoiceRequest, answer: ChoiceAnswer): boolean {
   if (request.kind === 'include' || request.kind === 'apply') {
     const pick = pickOf(answer)
+    if (request.kind === 'apply' && request.problems.length) return pick === 'no' // 검수에 걸린 줄은 반영할 수 없다
     return pick === 'yes' || pick === 'no'
   }
   if ('pick' in answer) return request.options.some((o) => o.id === answer.pick)

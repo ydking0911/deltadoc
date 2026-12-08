@@ -230,8 +230,14 @@ function Question({ request: r, cards, onAnswer, onFocus }: { request: ChoiceReq
               <div style={{ background: '#efeafd', borderRadius: 4, padding: '2px 4px' }}>{l.after}</div>
             </div>
           ))}
+          {r.problems.length > 0 && (
+            <div style={{ margin: '8px 0', padding: 8, borderRadius: 6, background: '#fff4e8', border: '1px solid #f4b183', fontSize: 12 }}>
+              <b style={{ color: AGENTS.review.color }}>검수에 걸려 반영할 수 없습니다. 다시 골라 주세요</b>
+              {r.problems.map((p) => <div key={p}>{p}</div>)}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8 }}>
-            <button style={btn(true)} onClick={() => onAnswer({ pick: 'yes' })}>반영</button>
+            <button style={{ ...btn(true), opacity: r.problems.length ? 0.35 : 1 }} disabled={r.problems.length > 0} onClick={() => onAnswer({ pick: 'yes' })}>반영</button>
             <button style={btn()} onClick={() => onAnswer({ pick: 'no' })}>다시 고르기</button>
           </div>
         </>

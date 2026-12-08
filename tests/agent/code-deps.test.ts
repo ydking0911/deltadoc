@@ -62,6 +62,19 @@ describe('codeDeps (LLM 없이)', () => {
     expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'REVIEW_FAILED' } })
   })
 
+  it('직접 쓴 원인의 틀린 숫자는 반영 전에 잡히고, 다시 고르면 저장된다 (12-11 기준)', async () => {
+    const problems: string[][] = []
+    let causes = 0
+    const { output, saved } = await run({}, q3, {}, (r) => {
+      if (r.kind === 'apply') return (problems.push(r.problems), { requestId: r.id, pick: r.problems.length ? 'no' : 'yes' })
+      if (r.kind === 'cause' && r.cardId === 'qoq:영업이익') return { requestId: r.id, write: causes++ === 0 ? '외주 개발비가 2,400백만원 늘었습니다.' : '외주 개발비가 늘었습니다.' }
+      return answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })(r)
+    })
+    expect(problems[0]).toEqual(['b6: 근거에 없는 숫자 "2,400"'])
+    expect(output).toBe('out.hwpx')
+    expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 외주 개발비가 늘었습니다.')
+  })
+
   it('억원 보고서면 억원으로 쓴다', async () => {
     const eok = q3
       .replace('(단위: 백만원, 합성 데이터)', '(단위: 억원, 합성 데이터)')
