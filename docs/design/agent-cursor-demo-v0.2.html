@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>deltadoc 에이전트 커서 데모 v0.2 (합성 데이터)</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:1280px;height:720px;overflow:hidden;background:#f3f4f6;font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#111827}
+#stage{position:relative;width:1280px;height:720px}
+.hdr{position:absolute;left:0;top:0;width:1280px;height:56px;background:#fff;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;padding:0 24px;gap:18px}
+.hdr .title{font-weight:700;font-size:16px}
+.legend{margin-left:auto;display:flex;gap:12px;font-size:12px;color:#374151;align-items:center}
+.legend span{display:flex;align-items:center;gap:5px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.panel{position:absolute;top:72px;height:612px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:16px}
+#left{left:24px;width:360px}
+#center{left:404px;width:460px;padding:26px 32px}
+#right{left:884px;width:372px}
+.sect{font-size:12px;color:#6b7280;margin:0 0 10px;letter-spacing:.02em}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:8px 6px;border-bottom:1px solid #eef0f3;text-align:right;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}
+th{color:#6b7280;font-weight:500;font-size:12px}
+tr.hl td{background:#fef9c3}
+.calc{color:#15803d;font-weight:600;opacity:0}
+.card{border:1px solid #e5e7eb;border-left:4px solid #d1d5db;border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px;opacity:0}
+.card .k{font-size:11px;color:#6b7280;margin-bottom:4px}
+.card.sel{outline:2px solid #111827;outline-offset:1px}
+.choice{opacity:0;border:1px dashed #9ca3af;border-radius:8px;padding:12px;font-size:13px;margin-top:6px}
+.choice .q{font-weight:700;margin-bottom:6px}
+.opt{padding:7px 10px;border:1px solid #e5e7eb;border-radius:6px;margin-top:6px}
+.opt.sel{background:#eef2ff;border-color:#6366f1}
+.page{font-size:14px;line-height:1.75}
+.page h2{font-size:18px;margin:0 0 4px}
+.page .meta{font-size:11px;color:#9ca3af;margin-bottom:14px}
+.page p{margin:8px 0}
+.page .caret{display:inline-block;width:2px;height:16px;background:#111827;vertical-align:-3px;margin-left:1px}
+.badge{display:inline-block;margin-top:10px;font-size:12px;color:#15803d;background:#dcfce7;border-radius:6px;padding:4px 8px;opacity:0}
+.foot{position:absolute;left:24px;top:696px;font-size:13px;color:#374151}
+.cur{position:absolute;left:0;top:0;opacity:0;pointer-events:none;z-index:50}
+.cur svg{display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
+.cur .lab{position:absolute;left:16px;top:20px;white-space:nowrap;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px}
+.ring{position:absolute;left:0;top:0;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;border:2px solid #111827;opacity:0;pointer-events:none;z-index:49}
+.park{position:absolute;width:4px;height:4px}
+.dim{color:#9ca3af}
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <div class="hdr">
+    <div class="title">deltadoc · 월간 사업 실적 보고 만들기</div>
+    <div class="legend">
+      <span><i class="dot" style="background:#2563eb"></i>수치 찾기</span>
+      <span><i class="dot" style="background:#16a34a"></i>계산</span>
+      <span><i class="dot" style="background:#ea580c"></i>검수</span>
+      <span><i class="dot" style="background:#9333ea"></i>문서 고치기</span>
+      <span><i class="dot" style="background:#111827"></i>나(사용자)</span>
+    </div>
+  </div>
+
+  <!-- 왼쪽: 이번 달 실적 (엑셀) -->
+  <div class="panel" id="left">
+    <div class="sect">이번 달 실적 (엑셀) · 단위: 만원</div>
+    <table>
+      <tr><th>항목</th><th>지난달</th><th>이번달</th><th>증감</th></tr>
+      <tr id="row-1"><td>매출</td><td>52,000</td><td>55,100</td><td class="calc" id="d-1">+3,100 (+6.0%)</td></tr>
+      <tr id="row-2"><td>인건비</td><td>31,000</td><td>31,000</td><td class="calc" id="d-2">0 (0.0%)</td></tr>
+      <tr id="row-3"><td>외주비</td><td>8,700</td><td>12,000</td><td class="calc" id="d-3">+3,300 (+37.9%)</td></tr>
+      <tr id="row-4"><td>임차료</td><td>4,200</td><td>4,200</td><td class="calc" id="d-4">0 (0.0%)</td></tr>
+      <tr id="row-5"><td>교육비</td><td>1,500</td><td>1,100</td><td class="calc" id="d-5">-400 (-26.7%)</td></tr>
+      <tr id="row-6"><td>신규 고객 수 (명)</td><td>84</td><td>84</td><td class="calc" id="d-6">0 (0.0%)</td></tr>
+    </table>
+    <div style="font-size:12px;color:#6b7280;margin-top:14px;line-height:1.6">합성 데이터입니다.<br>증감과 증감률은 코드가 계산합니다.</div>
+  </div>
+
+  <!-- 가운데: 보고서 (지난달 양식 그대로) -->
+  <div class="panel" id="center">
+    <div class="page">
+      <h2>월간 사업 실적 보고</h2>
+      <div class="meta">합성 데이터 · 지난달 보고서 양식 유지</div>
+      <p>1. 매출 실적</p>
+      <p id="p1">매출은 전월 대비 6.0% 증가했습니다.</p>
+      <table style="margin:8px 0 12px">
+        <tr><th>항목</th><th>전월</th><th>당월</th></tr>
+        <tr><td>외주비</td><td>8,700</td><td id="dr-2">8,700</td></tr>
+      </table>
+      <p>2. 비용 현황</p>
+      <p id="p2"><span id="p2txt"></span><span class="caret" id="caret"></span></p>
+      <span class="badge" id="chk">✓ 계산 결과와 일치 (외주비 12,000 · +37.9%)</span>
+    </div>
+  </div>
+
+  <!-- 오른쪽: AI가 찾은 패턴 + 선택지 -->
+  <div class="panel" id="right">
+    <div class="sect">AI가 찾은 패턴 (후보만 보여줍니다. 고르는 것은 사용자입니다)</div>
+    <div class="card" id="card-1" style="border-left-color:#2563eb"><div class="k">수치 찾기 · 패턴 후보</div>매출 전월 대비 +6.0% 증가</div>
+    <div class="card" id="card-2" style="border-left-color:#2563eb"><div class="k">수치 찾기 · 패턴 후보 (이상 변동)</div>외주비 전월 대비 +37.9% 급증</div>
+    <div class="card" id="card-3" style="border-left-color:#2563eb"><div class="k">수치 찾기 · 패턴 후보</div>신규 고객 수 변동 없음</div>
+    <div class="choice" id="choice">
+      <div class="q">외주비 문장을 어떻게 쓸까요?</div>
+      <div class="opt" id="opt-a">A. 전월 대비 38% 증가, 금액 함께 적기</div>
+      <div class="opt" id="opt-b">B. 증가 사실만 적기</div>
+      <div class="opt" id="opt-c">C. 직접 쓰기</div>
+    </div>
+  </div>
+
+  <div class="foot" id="status"></div>
+
+  <!-- 주차 위치 -->
+  <div class="park" id="park-read" style="left:90px;top:600px"></div>
+  <div class="park" id="park-calc" style="left:250px;top:560px"></div>
+  <div class="park" id="park-check" style="left:700px;top:660px"></div>
+  <div class="park" id="park-write" style="left:600px;top:660px"></div>
+  <div class="park" id="park-user" style="left:1180px;top:660px"></div>
+
+  <div class="ring" id="ring"></div>
+  <div class="cur" id="c-read"></div>
+  <div class="cur" id="c-calc"></div>
+  <div class="cur" id="c-check"></div>
+  <div class="cur" id="c-write"></div>
+  <div class="cur" id="c-user"></div>
+</div>
+
+<script>
+const AG = {
+  read:  {name:'수치 찾기', color:'#2563eb'},
+  calc:  {name:'계산',      color:'#16a34a'},
+  check: {name:'검수',      color:'#ea580c'},
+  write: {name:'문서 고치기', color:'#9333ea'},
+  user:  {name:'나',        color:'#111827'}
+};
+const FULL = '외주비는 전월 대비 38% 증가한 1억 2천만 원입니다.';
+const DUR = 26;
+
+// 경로: [시작 시각(초), 대상 id, dx, dy]. 대상 중심으로 이동한다.
+const PATHS = {
+  read: [
+    [0.8,'row-1',0,0],[1.4,'row-2',0,0],[1.9,'row-3',0,0],[2.4,'row-4',0,0],[2.9,'row-5',0,0],[3.4,'row-6',0,0],
+    [7.4,'card-1',-60,0],[8.4,'card-2',-60,0],[9.4,'card-3',-60,0],[10.6,'park-read',0,0]
+  ],
+  calc: [
+    [4.2,'d-1',0,0],[4.6,'d-2',0,0],[4.95,'d-3',0,0],[5.3,'d-4',0,0],[5.65,'d-5',0,0],[6.0,'d-6',0,0],[6.8,'park-calc',0,0]
+  ],
+  user: [
+    [10.9,'park-user',0,0],[11.4,'card-2',-70,0],[13.5,'opt-a',-80,0],[17.4,'park-user',0,0]
+  ],
+  write: [
+    [15.6,'park-write',0,0],[16.2,'p2txt',-20,0],[19.0,'dr-2',0,0],[21.0,'park-write',0,0]
+  ],
+  check: [
+    [19.9,'p2txt',40,-14],[20.6,'chk',40,-6],[23.4,'park-check',0,0]
+  ]
+};
+const CLICKS = [11.6, 14.1];
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function ease(p){return p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2}
+function target(id,dx,dy){
+  const r=document.getElementById(id).getBoundingClientRect();
+  return [r.left+r.width/2+dx, r.top+r.height/2+dy];
+}
+
+// 커서 SVG (화살표 + 이름표)
+function cursorHTML(key){
+  const c=AG[key].color;
+  return `<svg width="22" height="26" viewBox="0 0 22 26"><path d="M1 1 L1 19 L6 14.5 L9.5 23 L12.5 21.7 L9 13.4 L16 13.4 Z" fill="${c}" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <div class="lab" style="background:${c}">${AG[key].name}</div>`;
+}
+for(const k of Object.keys(PATHS)) document.getElementById('c-'+k).innerHTML=cursorHTML(k);
+document.getElementById('c-user').innerHTML=cursorHTML('user');
+
+function place(key,t){
+  const el=document.getElementById('c-'+key);
+  const path=PATHS[key] || [];
+  if(!path.length){ return; }
+  if(t<path[0][0]){ el.style.opacity=0; return; }
+  el.style.opacity=1;
+  let x,y;
+  for(let i=0;i<path.length;i++){
+    const [ti,id,dx,dy]=path[i];
+    if(i===path.length-1 || t<path[i+1][0]){
+      // 현재 목표 위치 (직전 목표에서 이 목표로 0.6초 동안 이동)
+      const [tx,ty]=target(id,dx,dy);
+      if(i===0){ x=tx; y=ty; }
+      else {
+        const [pt,pid,pdx,pdy]=path[i-1];
+        const [px,py]=target(pid,pdx,pdy);
+        const p=ease(clamp((t-ti)/0.6,0,1));
+        x=px+(tx-px)*p; y=py+(ty-py)*p;
+      }
+      break;
+    }
+  }
+  el.style.transform=`translate(${x}px,${y}px)`;
+}
+
+function setText(id,t){ // 타이핑
+  const n=Math.floor(clamp((t-16.4)/3.1,0,1)*FULL.length);
+  document.getElementById('p2txt').textContent=FULL.slice(0,n);
+  document.getElementById('caret').style.opacity = (t>=16.2 && t<20.0)?1:0;
+}
+
+function render(t){
+  // 행 강조 (수치 찾기)
+  for(let i=1;i<=6;i++){
+    document.getElementById('row-'+i).classList.toggle('hl', t>=1.0+(i-1)*0.5 && t<9.5);
+  }
+  // 계산 결과
+  for(let i=1;i<=6;i++){
+    document.getElementById('d-'+i).style.opacity = clamp((t-4.5-(i-1)*0.35)/0.25,0,1);
+  }
+  // 패턴 카드
+  const cardStart=[7.4,8.4,9.4];
+  for(let i=1;i<=3;i++){
+    document.getElementById('card-'+i).style.opacity = clamp((t-cardStart[i-1])/0.3,0,1);
+  }
+  document.getElementById('card-2').classList.toggle('sel', t>=11.6);
+  // 선택지
+  document.getElementById('choice').style.opacity = clamp((t-12.6)/0.4,0,1);
+  document.getElementById('opt-a').classList.toggle('sel', t>=14.1);
+  // 보고서 문장 타이핑과 숫자 갱신
+  setText(null,t);
+  document.getElementById('dr-2').textContent = t>=19.3 ? '12,000' : '8,700';
+  document.getElementById('dr-2').style.color = t>=19.3 ? '#15803d' : '';
+  document.getElementById('chk').style.opacity = clamp((t-20.4)/0.4,0,1);
+
+  // 커서
+  for(const k of Object.keys(PATHS)) place(k,t);
+  // 사용자 클릭 링
+  const ring=document.getElementById('ring');
+  const uc=CLICKS.find(c=>t>=c && t<c+0.4);
+  if(uc!==undefined){
+    const [ux,uy]=target('park-user',0,0);
+    const cu=document.getElementById('c-user');
+    const m=cu.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+    if(m){ ring.style.transform=`translate(${m[1]}px,${m[2]}px)`; }
+    ring.style.opacity = 1-(t-uc)/0.4;
+  } else { ring.style.opacity=0; }
+
+  // 상태 문구
+  let s='준비 중';
+  if(t>=1) s='수치 찾기: 항목 6개 읽는 중';
+  if(t>=4.2) s='계산: 증감과 증감률 계산 (코드)';
+  if(t>=7.4) s='패턴 후보 3개 발견 · 고르는 것은 사용자';
+  if(t>=12.6) s='사용자가 패턴과 표현을 고르는 중';
+  if(t>=15.6) s='선택한 문장을 보고서에 반영 중';
+  if(t>=19.9) s='검수: 숫자를 계산 결과와 대조';
+  if(t>=20.6) s='완료 · 고친 곳 1곳 · 계산 결과와 불일치 0개';
+  document.getElementById('status').textContent = s;
+}
+window.render = render;
+
+// 브라우저에서 바로 볼 때는 실시간 재생 (?rec 이면 녹화용으로 멈춰 둔다)
+if(!location.search.includes('rec')){
+  const t0=performance.now();
+  (function loop(now){
+    render(((now-t0)/1000) % DUR);
+    requestAnimationFrame(loop);
+  })(t0);
+} else {
+  render(0);
+}
+</script>
+</body>
+</html>
