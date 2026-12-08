@@ -11,8 +11,7 @@ export interface Thresholds {
   streak: number // 연속 증가·감소: 같은 방향 변화가 이 횟수 이상
   marginPp: number // 이익률 변화: 절댓값이 이 %p 이상
 }
-// ponytail: 기본값은 여기 둔다. 사용자가 기준을 바꾸는 화면이 생기면 설정 파일로 옮긴다
-export const DEFAULT_THRESHOLDS: Thresholds = { jumpPct: 10, flatPct: 1, streak: 3, marginPp: 1 }
+// 기준값은 config/pattern-thresholds.json 에 둔다. core는 파일을 읽지 않으므로 부르는 쪽이 넘긴다
 
 export interface ItemSeries {
   item: string
@@ -46,7 +45,7 @@ interface Found {
 const FIRST = Number.MAX_SAFE_INTEGER // 부호 전환은 기준값이 없으므로 항상 맨 앞
 const LAST = 0 // 변동 없음은 넘은 것이 아니므로 맨 뒤
 
-export function findPatterns(input: PatternInput, t: Thresholds = DEFAULT_THRESHOLDS): Card[] {
+export function findPatterns(input: PatternInput, t: Thresholds): Card[] {
   const found = input.items.flatMap((s) => itemPatterns(s, t, input.period ?? '분기'))
   const margin = input.margin && marginPattern(input.items, input.margin, t)
   if (margin) found.push(margin)

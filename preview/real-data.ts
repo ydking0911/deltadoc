@@ -1,5 +1,6 @@
 // data/ 의 실제 공시 수치(커밋 안 함)를 core 규칙의 입력으로 바꾼다. 미리보기와 확인용.
 // ponytail: 파일마다 시트 배치(항목 열, 기간 열)를 여기 손으로 적는다. 항목 맞추기(2단계)가 생기면 그 결과로 바꾼다.
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { readCsvCells } from '../src/adapters/csv/read-cells.ts'
 import { readCells, type Sheet } from '../src/adapters/xlsx/read-cells.ts'
@@ -9,6 +10,9 @@ import { parseNumber } from '../src/core/parse-number.ts'
 import type { ChartPoint } from '../src/shared/charts.ts'
 
 const root = path.resolve(import.meta.dirname, '..')
+
+/** 패턴 기준값 (config/, 코드에 박지 않는다) */
+export const thresholds = JSON.parse(readFileSync(path.join(root, 'config/pattern-thresholds.json'), 'utf8')) as import('../src/core/find-patterns.ts').Thresholds
 
 export interface RealData {
   file: string

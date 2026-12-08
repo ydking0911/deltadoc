@@ -4,6 +4,7 @@ import { missingBasis, numbersIn, unmatchedNumbers } from '../../src/core/check-
 import { findPatterns, type ItemSeries } from '../../src/core/find-patterns'
 import { interpret, type InterpretInput } from '../../src/core/interpret'
 import type { ChartPoint } from '../../src/shared/charts'
+import { thresholds } from '../config'
 
 let cell = 0
 const p = (label: string, value: number): ChartPoint => ({
@@ -45,7 +46,7 @@ describe('calculate', () => {
   })
 
   it('카드와 해석의 근거 ID는 모두 계산 결과에 있고, 문장의 숫자는 모두 근거에서 나온다', () => {
-    const cards = findPatterns(input)
+    const cards = findPatterns(input, thresholds)
     const options = Object.values(interpret(cards, input)).flat()
     expect(options.length).toBeGreaterThan(0)
     for (const x of [...cards, ...options]) {
@@ -79,7 +80,7 @@ describe('numbersIn', () => {
 })
 
 describe('unmatchedNumbers', () => {
-  const card = findPatterns(input).find((c) => c.id === 'qoq:영업이익')!
+  const card = findPatterns(input, thresholds).find((c) => c.id === 'qoq:영업이익')!
 
   it('자릿수를 하나라도 틀리거나 부호·단위가 다르면 잡는다', () => {
     expect(unmatchedNumbers(card.title, calc, card.basis)).toEqual([])

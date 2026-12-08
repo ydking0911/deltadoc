@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { findPatterns, type ItemSeries } from '../../src/core/find-patterns'
 import { interpret, MAX_CODE_INTERPRETATIONS, type InterpretInput } from '../../src/core/interpret'
 import type { ChartPoint } from '../../src/shared/charts'
+import { thresholds } from '../config'
 
 /** 합성 값. 셀 주소는 순서대로 붙인다 */
 let cell = 0
@@ -16,7 +17,7 @@ const item = (name: string, values: number[], extra: Partial<ItemSeries> = {}): 
   periods: values.map((v, i) => p(`${i + 1}Q`, v)),
   ...extra,
 })
-const run = (input: InterpretInput) => interpret(findPatterns(input), input)
+const run = (input: InterpretInput) => interpret(findPatterns(input, thresholds), input)
 
 // 영업이익 = 영업수익 − 영업비용. 1Q → 2Q: 수익 +40, 비용 +100 → 이익 −60
 const pl = (): InterpretInput => ({
