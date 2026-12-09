@@ -1,7 +1,8 @@
 // 6단계 수정 목록 만들기 (기획서 v0.2 7절). 지난 분기 보고서 마크다운(kordoc parse 결과)에 위치를 붙여 수정 줄을 만든다.
-// 위치: b{n} 은 빈 줄로 나눈 n번째 블록(제목·문단), b{n}:r{행}:c{열} 은 표 칸, b{n}+ 는 n번째 블록 뒤에 새 문단.
+// 위치: b{n} 은 빈 줄로 나눈 n번째 블록(제목·문단), b{n}:r{행}:c{열} 은 표 칸, b{n}:l{k} 는 글머리표 블록의 k번째 줄(빈 글이면 지움),
+// b{n}+ 는 n번째 블록 뒤에 새 문단.
 // 8단계는 applyLines 로 고친 마크다운을 형식 어댑터(HWPX는 kordoc patch)에 넘긴다.
-import type { ChangeLine } from '../shared/changes'
+import type { ChangeLine, OldLine } from '../shared/changes'
 import type { Picked, Selection } from '../shared/choices'
 import type { CalcResult } from './calculate.ts'
 import { numbersIn } from './check-numbers.ts'
@@ -97,7 +98,8 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const [a, b] = [period(renamed.from)!, period(renamed.to)!]
     const forms: [string, string][] = [[renamed.from, renamed.to], ...(a.q && b.q ? [[`${a.q}분기`, `${b.q}분기`] as [string, string]] : [])]
     bs.forEach((blk, bi) => {
-      if (!blk.startsWith('#')) return
+      // 제목과 "3분기 증감 분석" 같은 짧은 이름표 문단
+      if (!blk.startsWith('#') && !/^[1-4]분기 [^\d.\n]{1,12}$/.test(blk)) return
       const to = forms.reduce((s, [f, t]) => s.replaceAll(f, t), blk)
       if (to !== blk) out.push(line(`b${bi}`, blk, to, []))
     })
@@ -113,7 +115,7 @@ const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:�
  * "총 매출 +11% YoY, +3% QoQ", 부문 제목 아래 "3Q24 +5% YoY, +2% QoQ", "영업이익 3Q24 -11% YoY, -23% QoQ" 같은 문단.
  * 항목은 문단 앞(증감률 앞)에 나온 이름, 없으면 바로 위 제목의 이름. YoY는 지난해 같은 분기, QoQ는 바로 앞 분기.
  * 같은 문단의 기간 이름(3Q24, 3분기)과 "비중은 커머스 61.5%, 서비스 38.5%"의 구성비도 바꾼다.
- * 글머리표(- …)는 사람이 쓴 설명이라 건드리지 않는다. ponytail: "FY24 +7% YoY" 같은 연간 수치는 아직 안 바꾼다
+ * 글머리표(- …)는 bulletLines가 본다. ponytail: "FY24 +7% YoY" 같은 연간 수치는 아직 안 바꾼다
  */
 export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
   const value = (id: string) => calc.find((c) => c.id === id)
@@ -125,23 +127,10 @@ export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   bs.forEach((b, bi) => {
     const pair = figureItem(bs, bi, pairs)
     if (!pair) return
-    const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
     const basis: string[] = []
     let after = b.replace(FIGURE, (all, old: string, gap: string, kind: string) => {
-      const from = kind === 'YoY' ? yoy : prev
-      if (!from) return all
-      const v = value(`${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${from}→${latest}`)
-      if (v) {
-        basis.push(v.id)
-        const d = old.match(/\.(\d+)%/)?.[1]?.length ?? 0
-        return `${format(v.value, old, old.match(/%\w*$/)![0], false, d === 0 && Math.abs(v.value) < 1 ? 1 : d)}${gap}${kind}`
-      }
-      // 증감률이 없다(부호가 바뀜). 적자전환·흑자전환·적자지속으로 쓴다
-      const [b0, b1] = [from, latest].map((p) => value(`value:${pair.numbers}:${p}`))
-      if (!b0 || !b1) return all
-      basis.push(b0.id, b1.id)
-      const sp = / /.test(old) ? ' ' : ''
-      return `${b1.value < 0 ? (b0.value < 0 ? `적자${sp}지속` : `적자${sp}전환`) : `흑자${sp}전환`}${gap}${kind}`
+      const r = rateToken(calc, pair, old, kind === 'YoY' ? yoy : prev, latest, basis)
+      return r === undefined ? all : `${r}${gap}${kind}`
     })
     // 구성비: "비중은 커머스 61.5%, 서비스 38.5%" → 이번 분기 비중. 이름은 하위 항목 이름의 앞부분이면 된다
     after = after.replace(/비중[\s\S]*$/, (list: string) =>
@@ -174,6 +163,104 @@ function figureItem(bs: string[], bi: number, pairs: ItemPair[]): ItemPair | und
   }
   const heading = bs.slice(0, bi).findLast((x) => x.startsWith('#'))
   return named(b.slice(0, first)) ?? (heading ? named(heading) : undefined)
+}
+
+/** 증감률 자리 하나("+11%", "-0.9%pt", "흑자전환")를 from → latest 값으로. 이익률 항목은 %p 차이. 못 바꾸면 undefined */
+function rateToken(calc: CalcResult[], pair: ItemPair, old: string, from: string | undefined, latest: string, basis: string[]): string | undefined {
+  if (!from) return undefined
+  const value = (id: string) => calc.find((c) => c.id === id)
+  const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
+  const v = value(`${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${from}→${latest}`)
+  if (v) {
+    basis.push(v.id)
+    const d = old.match(/\.(\d+)%/)?.[1]?.length ?? 0
+    return format(v.value, old, old.match(/%\w*$/)?.[0] ?? '%', false, d === 0 && Math.abs(v.value) < 1 ? 1 : d)
+  }
+  // 증감률이 없다(부호가 바뀜). 적자전환·흑자전환·적자지속으로 쓴다
+  const [b0, b1] = [from, latest].map((p) => value(`value:${pair.numbers}:${p}`))
+  if (!b0 || !b1) return undefined
+  basis.push(b0.id, b1.id)
+  const sp = / /.test(old) ? ' ' : ''
+  return b1.value < 0 ? (b0.value < 0 ? `적자${sp}지속` : `적자${sp}전환`) : `흑자${sp}전환`
+}
+
+/** 글머리표(- …)·각주(1) …)만 있는 블록. 줄마다 위치 b{n}:l{k} 를 쓴다 */
+export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => /^(- |\d+\) )/.test(l))
+const MONEY = '조원|십억원|억원|백만원|천원|원'
+
+/**
+ * 글머리표·각주 줄.
+ * auto: 항목 이름과 숫자만 있는 줄("- 영업이익 48억원, 영업이익률 2.7%(-0.6%pt YoY, -0.9%pt QoQ)")은 숫자만 바꿔 선택 없이 넣는다.
+ * ask: 설명이 섞인 줄은 지난 분기 원인이라 코드가 고치지 않고 사용자에게 묻는다. 초안은 방향이 적힌 줄("(YoY) 구독 +17%, …")의
+ * 항목 바로 뒤 증감률만 바꾼 것이다. 금액은 바꾸지 않는다("제외 시 영업이익 83억원"을 이번 영업이익으로 바꾸면 뜻이 틀린다).
+ */
+export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): { auto: ChangeLine[]; ask: Omit<OldLine, 'basis'>[] } {
+  const auto: ChangeLine[] = []
+  const ask: Omit<OldLine, 'basis'>[] = []
+  const [prev, latest] = [periods.at(-2), periods.at(-1)]
+  if (!prev || !latest || !pairs.length) return { auto, ask }
+  const yoy = sameQuarterLastYear(latest)
+  const value = (id: string) => calc.find((c) => c.id === id)
+  const NAME = pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|')
+  const byName = (n: string) => pairs.find((p) => p.report === n)!
+  const old = lastValues(calc, prev)
+  const staleIn = (t: string) => staleTokens(t, old, periods)
+
+  // 바꾼 자리를 뺀 글(rest)도 돌려준다. 남은 지난 값은 rest에서 찾는다 (바꾼 값이 우연히 지난 값과 같아도 걸리지 않게)
+  const refresh = (text: string, full: boolean) => {
+    const basis: string[] = []
+    let rest = text
+    const dir = /\((YoY|QoQ)\)/.exec(text)?.[1]
+    const from = dir === 'YoY' ? yoy : dir === 'QoQ' ? prev : undefined
+    let after = text.replace(new RegExp(`(${NAME})(\\s+)([+\\-−]?\\d[\\d,]*(?:\\.\\d+)?)(%(?:pt|p)?|${MONEY})?`, 'g'), (m, name: string, sp: string, num: string, unit = '') => {
+      const p = byName(name)
+      let to: string | undefined
+      if (/^[+\-−]/.test(num) && unit.startsWith('%')) to = rateToken(calc, p, num + unit, from, latest, basis)
+      else if (full && unit === '%') {
+        const v = value(`margin:${p.numbers}:${latest}`)
+        if (v) (basis.push(v.id), (to = format(v.value, num, '%')))
+      } else if (full && unit && !unit.startsWith('%')) {
+        // ponytail: 보고서 단위와 다른 금액 단위(억원 표에 조원 글머리표)는 아직 바꿔 쓰지 않는다
+        const v = value(`value:${p.numbers}:${latest}`)
+        if (v) (basis.push(v.id), (to = format(v.value, num, unit)))
+      }
+      if (to === undefined) return m
+      rest = rest.replace(m, name)
+      return `${name}${sp}${to}`
+    })
+    if (full)
+      after = after.replace(FIGURE, (all, tok: string, gap: string, kind: string, at: number, s: string) => {
+        const name = [...s.slice(0, at).matchAll(new RegExp(NAME, 'g'))].at(-1)?.[0]
+        const r = name && rateToken(calc, byName(name), tok, kind === 'YoY' ? yoy : prev, latest, basis)
+        if (!r) return all
+        rest = rest.replace(all, '')
+        return `${r}${gap}${kind}`
+      })
+    return { after, basis, rest }
+  }
+  // 항목 이름·숫자·YoY 같은 표기를 빼고 글자가 남으면 설명이 있는 줄이다
+  const plain = (t: string) =>
+    !/[가-힣A-Za-z]/.test(
+      t
+        .replace(/^(- |\d+\) )/, '')
+        .replace(new RegExp(NAME, 'g'), '')
+        .replace(new RegExp(`[+\\-−]?\\d[\\d,]*(?:\\.\\d+)?\\s*(%pt|%p|%|${MONEY})?`, 'g'), '')
+        .replace(/YoY|QoQ|흑자\s?전환|적자\s?(전환|지속)/g, ''),
+    )
+
+  blocks(markdown).forEach((b, bi) => {
+    if (!isLineBlock(b)) return
+    b.split('\n').forEach((before, k) => {
+      const location = `b${bi}:l${k}`
+      const full = refresh(before, true)
+      if (plain(before) && !staleIn(full.rest).length) {
+        if (full.after !== before) auto.push(line(location, before, full.after, full.basis))
+        return
+      }
+      ask.push({ location, before, draft: refresh(before, false).after, stale: [...new Set(staleIn(before))] })
+    })
+  })
+  return { auto, ask }
 }
 
 /** 지난 보고서에서 항목 이름으로 시작하는 문단의 항목(수치 파일 이름). findPatterns 의 mentioned 로 넘긴다 */
@@ -231,11 +318,17 @@ export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
 export function applyLines(markdown: string, lines: ChangeLine[]): string {
   const bs = blocks(markdown)
   const inserts = new Map<number, string[]>()
+  const rowsOf = new Map<number, string[]>() // 줄 단위 수정. 지운 줄(빈 글)은 끝에 빼서 뒤 줄 번호가 밀리지 않게 한다
   for (const l of lines) {
-    const m = /^b(\d+)(?::r(\d+):c(\d+)|(\+.*))?$/.exec(l.location)
+    const m = /^b(\d+)(?::r(\d+):c(\d+)|:l(\d+)|(\+.*))?$/.exec(l.location)
     const bi = Number(m?.[1])
     if (!m || bs[bi] === undefined) throw new Error(`${l.location}: 보고서에 없는 위치`)
     if (m[4]) {
+      const rows = rowsOf.get(bi) ?? bs[bi]!.split('\n')
+      if (rows[Number(m[4])] !== l.before) throw new Error(`${l.location}: 지난 글이 다르다`)
+      rows[Number(m[4])] = l.after
+      rowsOf.set(bi, rows)
+    } else if (m[5]) {
       inserts.set(bi, [...(inserts.get(bi) ?? []), l.after])
     } else if (m[2]) {
       const rows = bs[bi]!.split('\n')
@@ -250,7 +343,8 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
       bs[bi] = l.after
     }
   }
-  return `${bs.flatMap((b, i) => [b, ...(inserts.get(i) ?? [])]).join('\n\n')}\n`
+  for (const [bi, rows] of rowsOf) bs[bi] = rows.filter(Boolean).join('\n')
+  return `${bs.flatMap((b, i) => [...(b ? [b] : []), ...(inserts.get(i) ?? [])]).join('\n\n')}\n`
 }
 
 /**
@@ -291,20 +385,15 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
  * 숫자 대조는 수정 줄 안만 보므로, 수정 줄이 없는 자리는 여기서 본다.
  */
 export function staleValues(markdown: string, lines: ChangeLine[], calc: CalcResult[], last: string, labels: string[] = []): string[] {
-  const old = calc.filter(
-    (c) => ((c.kind === 'value' || c.kind === 'margin' || c.kind === 'mix') && c.period === last) || ((c.kind === 'rate' || c.kind === 'margin-pp') && c.period.endsWith(`→${last}`)),
-  )
+  const old = lastValues(calc, last)
   const touched = new Set(lines.map((l) => l.location))
   const problems: string[] = []
   const check = (loc: string, text: string) => {
-    if (touched.has(loc)) return
-    for (const n of numbersIn(text, labels)) {
-      const hit = old.find((c) => (c.unit === '%' || c.unit === '%p' ? c.unit : '') === n.unit && round(Math.abs(c.value), n.decimals) === Math.abs(n.value))
-      if (hit) problems.push(`${loc}: 지난 값 "${n.raw}"가 남아 있다 (${hit.id})`)
-    }
+    if (!touched.has(loc)) problems.push(...staleTokens(text, old, labels).map((p) => `${loc}: ${p}`))
   }
   blocks(markdown).forEach((b, bi) => {
     if (b.startsWith('#')) return
+    if (isLineBlock(b)) return touched.has(`b${bi}`) || b.split('\n').forEach((l, k) => check(`b${bi}:l${k}`, l))
     if (!isTable(b)) return check(`b${bi}`, b)
     b.split('\n').forEach((row, ri) => {
       if (ri === 0) return
@@ -313,6 +402,18 @@ export function staleValues(markdown: string, lines: ChangeLine[], calc: CalcRes
   })
   return problems
 }
+
+/** 지난 기간(last)의 값·이익률·비중과 last로 끝나는 증감률 */
+const lastValues = (calc: CalcResult[], last: string) =>
+  calc.filter(
+    (c) => ((c.kind === 'value' || c.kind === 'margin' || c.kind === 'mix') && c.period === last) || ((c.kind === 'rate' || c.kind === 'margin-pp') && c.period.endsWith(`→${last}`)),
+  )
+/** 글 안의 지난 값. 단위(%, %p, 없음)와 적힌 자릿수로 대조한다 */
+const staleTokens = (text: string, old: CalcResult[], labels: string[]) =>
+  numbersIn(text, labels).flatMap((n) => {
+    const hit = old.find((c) => (c.unit === '%' || c.unit === '%p' ? c.unit : '') === n.unit && round(Math.abs(c.value), n.decimals) === Math.abs(n.value))
+    return hit ? [`지난 값 "${n.raw}"가 남아 있다 (${hit.id})`] : []
+  })
 
 const isTable = (b: string) => b.startsWith('|')
 const cells = (row: string) =>

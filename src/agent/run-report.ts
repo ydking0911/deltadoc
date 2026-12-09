@@ -1,7 +1,7 @@
 // 에이전트 실행기. 단계 순서는 여기 고정되어 있고, LLM이 정하지 않는다 (기획서 v0.2 7절, D18).
 // 형식·LLM·kordoc은 deps로 받는다. agent는 adapters를 직접 import하지 않는다 (CONVENTIONS 4절).
 import type { AgentEventBody, AgentName, StepName, Where } from '../shared/agent-events'
-import type { ChangeLine } from '../shared/changes'
+import type { ChangeLine, OldLine } from '../shared/changes'
 import type {
   Card,
   ChoiceAnswer,
@@ -35,6 +35,8 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   wordings(card: Card, calc: Calc): Option[]
   /** 표 숫자 갱신 줄. 사용자 선택 없이 들어간다 */
   tableLines(calc: Calc): ChangeLine[]
+  /** 지난 분기 글 중 사용자가 다시 봐야 하는 줄 (글머리표·각주의 설명). 없으면 묻지 않는다 */
+  oldLines?(calc: Calc): OldLine[]
   /** 6. 카드 하나의 선택으로 수정 줄을 만든다. attempt는 1부터, 재시도면 다듬기를 끄는 등에 쓴다 */
   compose(selection: Selection, requestIds: string[], attempt: number): Promise<ChangeLine[]>
   /** 7. 검수. 문제 목록, 없으면 빈 배열 */
@@ -150,11 +152,34 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       }
     }
 
+    // 지난 분기 설명 줄: 그대로 두기(지난 값이 없을 때만)·지우기·고쳐 쓰기. 쓴 줄은 바로 검수해 걸리면 다시 묻는다
+    const rewritten: ChangeLine[] = []
+    const lineIds: string[] = []
+    for (const old of deps.oldLines?.(calc) ?? []) {
+      const options: Option[] = [...(old.stale.length ? [] : [{ id: 'keep', label: '그대로 두기' }]), { id: 'delete', label: '지우기' }]
+      let problems: string[] = []
+      let draft = old.draft // 검수에 걸리면 사용자가 쓴 글을 초안으로 다시 보여 준다
+      for (;;) {
+        cursor('edit', { panel: 'report', target: old.location })
+        const { id, answer } = await ask({ kind: 'line', location: old.location, before: old.before, draft, stale: old.stale, options, problems })
+        if (pickOf(answer) === 'keep') break
+        const after = 'write' in answer ? sameMark(old.before, answer.write) : ''
+        const l: ChangeLine = { location: old.location, before: old.before, after, basis: old.basis, choiceIds: [id] }
+        problems = deps.review([l]).filter((p) => p.startsWith(`${l.location}:`))
+        draft = after || old.draft
+        if (problems.length === 0) {
+          rewritten.push(l)
+          lineIds.push(id)
+          break
+        }
+      }
+    }
+
     enter('changes')
     const table = deps.tableLines(calc)
     // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다
-    let lines = mergeLines([...table, ...approved])
-    const allowed = new Set(chosen.flatMap((c) => c.ids))
+    let lines = mergeLines([...table, ...approved, ...rewritten])
+    const allowed = new Set([...chosen.flatMap((c) => c.ids), ...lineIds])
 
     enter('review')
     for (let attempt = 1; ; attempt++) {
@@ -164,7 +189,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       emit({ type: 'review-failed', step, attempt, problems })
       if (attempt >= MAX_REVIEW) throw new AgentStop('REVIEW_FAILED', '검수를 통과하지 못했습니다', problems.join('\n'))
       const recomposed = await Promise.all(chosen.map((c) => deps.compose(c.selection, c.ids, attempt + 1)))
-      lines = mergeLines([...table, ...recomposed.flat()])
+      lines = mergeLines([...table, ...recomposed.flat(), ...rewritten])
     }
 
     for (let attempt = 1; ; attempt++) {
@@ -202,7 +227,14 @@ function isValid(request: ChoiceRequest, answer: ChoiceAnswer): boolean {
   }
   if ('pick' in answer) return request.options.some((o) => o.id === answer.pick)
   if ('write' in answer) return answer.write.trim().length > 0
-  return request.kind !== 'wording' // 표현은 비워 둘 수 없다
+  return request.kind !== 'wording' && request.kind !== 'line' // 표현은 비워 둘 수 없다. 지난 줄은 그대로 두기를 고른다
+}
+
+/** 고쳐 쓴 줄에 지난 줄의 글머리 표시("- ", "1) ")를 붙이고 한 줄로 만든다 */
+function sameMark(before: string, written: string): string {
+  const mark = /^(- |\d+\) )/.exec(before)?.[0] ?? ''
+  const t = written.replace(/\s*\n\s*/g, ' ').trim()
+  return t.startsWith(mark.trim()) ? t : `${mark}${t}`
 }
 
 function toPicked(answer: ChoiceAnswer, options: Option[]): Picked | null {

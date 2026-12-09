@@ -101,6 +101,13 @@ describe('report-lines', () => {
     expect(() => applyLines(q3, [{ location: 'b99', before: '', after: 'x', basis: [], choiceIds: [] }])).toThrow('보고서에 없는 위치')
   })
 
+  it('글머리표는 줄 단위로 고치고 지운다. 지운 줄이 있어도 뒤 줄 번호는 그대로, 다 지운 블록은 빠진다', () => {
+    const md = '# 제목\n\n- 가\n- 나\n- 다\n\n1) 각주\n\n끝'
+    const l = (location: string, before: string, after: string) => ({ location, before, after, basis: [], choiceIds: [] })
+    expect(applyLines(md, [l('b1:l0', '- 가', ''), l('b1:l2', '- 다', '- 라'), l('b2:l0', '1) 각주', '')])).toBe('# 제목\n\n- 나\n- 라\n\n끝\n')
+    expect(() => applyLines(md, [l('b1:l1', '- 가', '')])).toThrow('지난 글이 다르다')
+  })
+
   it('이번 기간이 이미 있는 표, 연도 붙은 머리(3Q24)는 건드리지 않는다', () => {
     expect(tableLines(q4, calc, pairs, periods)).toEqual([])
     expect(tableLines(q3.replace('| 2분기 | 3분기 |', '| 2Q24 | 3Q24 |'), calc, pairs, periods)).toEqual([])

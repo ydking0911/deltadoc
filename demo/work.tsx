@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { Sheet } from '../src/adapters/xlsx/read-cells'
 import type { CalcResult } from '../src/core/calculate'
 import { numberParagraphs } from '../src/core/find-sources'
-import { blocks, mergeLines } from '../src/core/report-lines'
+import { blocks, isLineBlock, mergeLines } from '../src/core/report-lines'
 import { ChartView } from '../src/renderer/charts/ChartView'
 import type { AgentEvent, AgentName, StepName } from '../src/shared/agent-events'
 import type { ChangeLine } from '../src/shared/changes'
@@ -53,7 +53,7 @@ function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[
     case 'answered':
       return { ...s, request: null }
     case 'approved':
-      return { ...s, approved: [...s.approved, ...e.lines] }
+      return { ...s, approved: [...s.approved.filter((l) => !e.lines.some((x) => x.location === l.location)), ...e.lines] }
     case 'review-failed':
       return { ...s, problems: [...s.problems, { attempt: e.attempt, problems: e.problems }] }
     default:
@@ -104,6 +104,9 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
       const r = s.request
       if (!r) return
       if (r.kind === 'apply' && 'pick' in a && a.pick === 'yes') dispatch({ type: 'approved', lines: r.lines })
+      // 지난 줄 고치기는 미리 보여 준다. 검수에 걸리면 같은 줄을 다시 묻고, 새 답이 같은 위치를 덮는다
+      if (r.kind === 'line' && !('pick' in a && a.pick === 'keep') && !('skip' in a))
+        dispatch({ type: 'approved', lines: [{ location: r.location, before: r.before, after: 'write' in a ? a.write : '', basis: [], choiceIds: [r.id] }] })
       dispatch({ type: 'answered' })
       run.current?.answer({ requestId: r.id, ...a })
     },
@@ -114,7 +117,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
   const pending = s.request?.kind === 'apply' ? s.request.lines : []
   const shown = mergeLines([...(calc?.table ?? []), ...s.approved, ...pending])
   const checked = after('patch')
-  const askedCard = s.request && ('card' in s.request ? s.request.card.id : s.request.cardId)
+  const askedCard = s.request && ('card' in s.request ? s.request.card.id : 'cardId' in s.request ? s.request.cardId : undefined)
 
   return (
     <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr', height: '100vh' }}>
@@ -204,8 +207,8 @@ const KIND: Record<string, { q: string; skip?: string; write: string }> = {
 
 function Question({ request: r, cards, onAnswer, onFocus }: { request: ChoiceRequest; cards: Card[]; onAnswer: (a: { pick: string } | { write: string } | { skip: true }) => void; onFocus: (s: SourceRef[]) => void }) {
   const [text, setText] = useState('')
-  useEffect(() => setText(''), [r.id])
-  const card = cards.find((c) => c.id === ('card' in r ? r.card.id : r.cardId))
+  useEffect(() => setText(r.kind === 'line' ? r.draft : ''), [r.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const card = cards.find((c) => c.id === ('card' in r ? r.card.id : 'cardId' in r ? r.cardId : undefined))
   const box = { margin: 12, padding: 12, borderRadius: 8, background: '#fff', boxShadow: `0 0 0 2px ${AGENTS.me.color}` }
   const btn = (primary = false) => ({ whiteSpace: 'nowrap' as const, padding: '6px 14px', borderRadius: 6, border: `1px solid ${primary ? '#191919' : '#ccc'}`, background: primary ? '#191919' : '#fff', color: primary ? '#fff' : '#191919', cursor: 'pointer' })
   return (
@@ -242,7 +245,27 @@ function Question({ request: r, cards, onAnswer, onFocus }: { request: ChoiceReq
           </div>
         </>
       )}
-      {r.kind !== 'include' && r.kind !== 'apply' && (
+      {r.kind === 'line' && (
+        <>
+          <b>지난 분기 글을 어떻게 할까요?</b>
+          <div style={{ fontSize: 12, color: ink2, margin: '4px 0' }}>지난 분기의 설명이라 코드가 고치지 않습니다. 입력칸에는 항목 바로 뒤 증감률만 이번 분기로 바꾼 초안이 들어 있습니다.</div>
+          <div style={{ fontSize: 13, lineHeight: 1.5, padding: '6px 8px', background: '#fafafa', borderRadius: 6 }}>{r.before}</div>
+          {[...r.stale, ...r.problems].length > 0 && (
+            <div style={{ margin: '8px 0', padding: 8, borderRadius: 6, background: '#fff4e8', border: '1px solid #f4b183', fontSize: 12 }}>
+              {r.stale.length > 0 && <b style={{ color: AGENTS.review.color }}>지난 값이 남아 있어 그대로 둘 수 없습니다</b>}
+              {r.stale.map((p) => <div key={p}>{p}</div>)}
+              {r.problems.length > 0 && <b style={{ color: AGENTS.review.color }}>고쳐 쓴 글이 검수에 걸렸습니다. 다시 써 주세요</b>}
+              {r.problems.map((p) => <div key={p}>{p}</div>)}
+            </div>
+          )}
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} style={{ width: '100%', boxSizing: 'border-box', marginTop: 8, padding: '6px 8px', border: '1px solid #ccc', borderRadius: 6, font: 'inherit', fontSize: 13 }} />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            <button style={btn(true)} disabled={!text.trim()} onClick={() => onAnswer({ write: text })}>고쳐 쓰기</button>
+            {r.options.map((o) => <button key={o.id} style={btn()} onClick={() => onAnswer({ pick: o.id })}>{o.label}</button>)}
+          </div>
+        </>
+      )}
+      {r.kind !== 'include' && r.kind !== 'apply' && r.kind !== 'line' && (
         <>
           <b>{KIND[r.kind]!.q}</b>
           {r.options.length === 0 && (
@@ -376,6 +399,19 @@ function ReportView({ markdown, memo, lines, pending, checked, calc, focus, onFo
                   ))}
                 </tbody>
               </table>
+            ) : isLineBlock(b) && !at.has(loc) ? (
+              <ul style={{ margin: '6px 0', paddingLeft: 4, listStyle: 'none' }}>
+                {b.split('\n').map((row, k) => {
+                  const l = `${loc}:l${k}`
+                  const after = at.get(l)?.after
+                  return (
+                    <li key={k} data-cursor={`report:${l}`} title={at.get(l) ? `지난: ${row}` : undefined} onClick={() => at.has(l) && onFocus(sourcesOf(at.get(l)!))} style={{ borderRadius: 4, ...style(l), ...(after === '' ? { textDecoration: 'line-through', color: '#aaa' } : {}) }}>
+                      {after || row}
+                      {mark(l)}
+                    </li>
+                  )
+                })}
+              </ul>
             ) : (
               <p data-cursor={`report:${loc}`} title={at.get(loc) ? `지난: ${b}` : undefined} onClick={() => at.has(loc) && onFocus(sourcesOf(at.get(loc)!))} style={{ margin: '6px 0', borderRadius: 4, fontWeight: b.startsWith('#') ? 700 : 400, fontSize: b.startsWith('# ') ? 18 : undefined, ...style(loc), ...hit }}>
                 {(at.get(loc)?.after ?? b).replace(/^#+\s*/, '')}
