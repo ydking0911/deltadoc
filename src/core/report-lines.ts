@@ -29,8 +29,10 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
   const bs = blocks(markdown)
   const value = (id: string) => calc.find((c) => c.id === id)
   let renamed: { from: string; to: string } | undefined
+  let yearly = false
 
   const latest = periods.at(-1)!
+  const years = annual(calc, latest)
   bs.forEach((b, bi) => {
     if (!isTable(b)) return
     const rows = b.split('\n').map(cells)
@@ -67,45 +69,73 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const said = rows.flat().find((x) => /^(적자|흑자)\s?(전환|지속)$/.test(x))
     const word = (a: string, b: string) => `${a}${said?.includes(' ') ? ' ' : ''}${b}`
 
+    // 4분기면 표 끝에 연간 열(2023 | 2024 | YoY)을 붙인다. 전년 동기 비교(YoY) 열이 있는 IR 형식 표이고, 수치 파일에 연도 값이 있고, 표에 아직 연도 열이 없을 때만.
+    // 새 칸의 소수 자리·단위 글자는 같은 행의 이번 분기 칸, 증감률은 YoY 칸을 따른다
+    const yoyCol = spans.findIndex((sp) => sp !== undefined && sp[0] === sameQuarterLastYear(latest))
+    const addYear = years && yoyCol >= 0 && !head.some((h) => period(h)?.y !== undefined && !period(h)!.q) && body.some(({ pair }) => pair && value(`value:${pair.numbers}:${years[1]}`))
+    const n = head.length
+    const width = n + (addYear ? 3 : 0)
+    const nextX = [...next, ...(addYear ? [years[0], years[1], undefined] : [])]
+    const spansX = [...spans, ...(addYear ? [undefined, undefined, years] : [])]
+    const placesX = [...places, undefined, undefined, places[yoyCol]]
+    const plusX = [...plus, true, true, plus[yoyCol] ?? true]
+    const template = (r: string[], c: number) => (c < n ? (r[c] ?? '') : c < n + 2 ? (r[shifted.at(-1)!] ?? '') : (r[yoyCol] ?? ''))
+
     head.forEach((h, c) => {
       if (!next[c]) return
       const to = relabel(h, next[c]!)
       out.push(line(`b${bi}:r0:c${c}`, h, to, []))
       if (next[c] === cb) renamed = { from: h, to }
     })
+    if (addYear) {
+      yearly = true
+      ;[years[0], years[1], head[yoyCol] ?? 'YoY'].forEach((h, k) => out.push(line(`b${bi}:r0:c${n + k}`, '', h, [])))
+      rows.forEach((r, ri) => {
+        if (ri > 0 && /^:?-+:?$/.test(r[0] ?? '')) for (let k = 0; k < 3; k++) out.push(line(`b${bi}:r${ri}:c${n + k}`, '', r[0]!, []))
+      })
+    }
     body.forEach(({ r, ri, pair }) => {
       if (!pair) return // 못 맞춘 행은 그대로 둔다. 지난 값이 남으면 staleValues 가 잡는다
       const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
-      r.forEach((cell, c) => {
-        const sp = spans[c]
-        const id = next[c] !== undefined ? `${margin ? 'margin' : 'value'}:${pair.numbers}:${next[c]}` : sp ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${sp[0]}→${sp[1]}` : undefined
+      for (let c = 0; c < width; c++) {
+        const cell = r[c] ?? ''
+        const old = template(r, c)
+        const sp = spansX[c]
+        const id = nextX[c] !== undefined ? `${margin ? 'margin' : 'value'}:${pair.numbers}:${nextX[c]}` : sp ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${sp[0]}→${sp[1]}` : undefined
         const [b0, b1] = sp ? sp.map((p) => value(`value:${pair.numbers}:${p}`)) : []
         if (said && id?.startsWith('rate:') && b0 && b1 && b0.value < 0 && b1.value < 0) {
           out.push(line(`b${bi}:r${ri}:c${c}`, cell, word('적자', '지속'), [b0.id, b1.id]))
-          return
+          continue
         }
         const v = id && value(id)
         // 단위 글자는 지난 칸을 따른다 (실제 IR은 "%pt")
-        const suffix = v && v.unit.startsWith('%') ? (cell.match(/%\w*$/)?.[0] ?? v.unit) : ''
-        const d = v && v.kind === 'rate' && places[c] !== undefined ? (places[c] === 0 && Math.abs(v.value) < 1 ? 1 : places[c]) : undefined
-        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, suffix, paren, d, plus[c]), [v.id]))
+        const suffix = v && v.unit.startsWith('%') ? (old.match(/%\w*$/)?.[0] ?? v.unit) : ''
+        const d = v && v.kind === 'rate' && placesX[c] !== undefined ? (placesX[c] === 0 && Math.abs(v.value) < 1 ? 1 : placesX[c]) : undefined
+        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, old, suffix, paren, d, plusX[c]), [v.id]))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
           const flip = b0 && b1 && Math.sign(b0.value) * Math.sign(b1.value) < 0
           out.push(line(`b${bi}:r${ri}:c${c}`, cell, flip ? word(b1.value < 0 ? '적자' : '흑자', '전환') : '-', flip ? [b0.id, b1.id] : []))
         }
-      })
+      }
     })
   })
 
   if (renamed) {
-    // 제목은 표 머리 모양("3Q24")이나 "3분기"로 쓴다. ponytail: 해가 바뀌는 4분기 → 1분기의 제목 연도는 아직 안 바꾼다
+    // 제목은 표 머리 모양("3Q24")이나 "3분기"로 쓴다
     const [a, b] = [period(renamed.from)!, period(renamed.to)!]
-    const forms: [string, string][] = [[renamed.from, renamed.to], ...(a.q && b.q ? [[`${a.q}분기`, `${b.q}분기`] as [string, string]] : [])]
+    // 전망 제목의 분기는 지난 보고서가 본 다음 분기(= 이번 분기)라 한 분기 더 민다. 해가 바뀌면 연도를 붙인다("4분기 전망" → "2025년 1분기 전망")
+    const year = b.y !== undefined ? 2000 + b.y : years ? Number(years[1]) : undefined
+    const after = b.q === 4 ? `${year ? `${year + 1}년 ` : ''}1분기` : `${(b.q ?? 0) + 1}분기`
+    const quarters = (s: string, outlook: boolean) =>
+      s.replace(/(\d{4}년\s*)?([1-4])분기/g, (m, y: string | undefined, q: string) => (outlook && Number(q) === b.q ? after : Number(q) === a.q ? `${y ?? ''}${b.q}분기` : m))
     bs.forEach((blk, bi) => {
       // 제목과 "3분기 증감 분석" 같은 짧은 이름표 문단
       if (!blk.startsWith('#') && !/^[1-4]분기 [^\d.\n]{1,12}$/.test(blk)) return
-      const to = forms.reduce((s, [f, t]) => s.replaceAll(f, t), blk)
+      let to = blk.replaceAll(renamed!.from, renamed!.to)
+      if (a.q && b.q) to = quarters(to, blk.startsWith('#') && blk.includes('전망'))
+      // 4분기 보고서 제목은 연간 실적을 함께 쓴다
+      if (yearly && blk.startsWith('# ') && !blk.includes('연간')) to = to.replace(/(\d분기) 실적/, '$1 및 연간 실적')
       if (to !== blk) out.push(line(`b${bi}`, blk, to, []))
     })
   }
@@ -120,13 +150,15 @@ const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:�
  * "총 매출 +11% YoY, +3% QoQ", 부문 제목 아래 "3Q24 +5% YoY, +2% QoQ", "영업이익 3Q24 -11% YoY, -23% QoQ" 같은 문단.
  * 항목은 문단 앞(증감률 앞)에 나온 이름, 없으면 바로 위 제목의 이름. YoY는 지난해 같은 분기, QoQ는 바로 앞 분기.
  * 같은 문단의 기간 이름(3Q24, 3분기)과 "비중은 커머스 61.5%, 서비스 38.5%"의 구성비도 바꾼다.
- * 글머리표(- …)는 bulletLines가 본다. ponytail: "FY24 +7% YoY" 같은 연간 수치는 아직 안 바꾼다
+ * 4분기면 증감률 뒤에 연간 증감률("│ FY24 +10% YoY")을 덧붙인다.
+ * 글머리표(- …)는 bulletLines가 본다. ponytail: 지난 보고서에 이미 있는 "│ FY24" 는 아직 안 바꾼다(4분기 → 1분기 보고서). 그때 연다
  */
 export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
   const value = (id: string) => calc.find((c) => c.id === id)
   const [prev, latest] = [periods.at(-2), periods.at(-1)]
   if (!prev || !latest) return []
   const yoy = sameQuarterLastYear(latest)
+  const years = annual(calc, latest)
   const bs = blocks(markdown)
   const out: ChangeLine[] = []
   bs.forEach((b, bi) => {
@@ -137,6 +169,12 @@ export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPai
       const r = rateToken(calc, pair, old, kind === 'YoY' ? yoy : prev, latest, basis)
       return r === undefined ? all : `${r}${gap}${kind}`
     })
+    const end = [...after.matchAll(FIGURE)].at(-1)
+    if (years && end && !after.includes('FY')) {
+      const r = rateToken(calc, pair, '+0%', years[0], years[1], basis)
+      const at = end.index! + end[0].length
+      if (r) after = `${after.slice(0, at)} │ FY${years[1].slice(-2)} ${r} YoY${after.slice(at)}`
+    }
     // 구성비: "비중은 커머스 61.5%, 서비스 38.5%" → 이번 분기 비중. 이름은 하위 항목 이름의 앞부분이면 된다
     after = after.replace(/비중[\s\S]*$/, (list: string) =>
       list.replace(/([^\s,]+)\s+(\d+(?:\.\d+)?)%/g, (m, name: string, old: string) => {
@@ -339,7 +377,7 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
       const rows = bs[bi]!.split('\n')
       const r = Number(m[2])
       const cs = cells(rows[r] ?? '')
-      if (cs[Number(m[3])] !== l.before) throw new Error(`${l.location}: 지난 글이 다르다`)
+      if ((cs[Number(m[3])] ?? '') !== l.before) throw new Error(`${l.location}: 지난 글이 다르다`) // 새 열(연간 열) 칸은 빈 글
       cs[Number(m[3])] = l.after
       rows[r] = `| ${cs.join(' | ')} |`
       bs[bi] = rows.join('\n')
@@ -450,6 +488,13 @@ function periodIndex(h: string, periods: string[]): number {
 function relabel(h: string, to: string): string {
   const b = period(to)!
   return h.trim().replace(HEAD_Q, (_, __, mid: string, y?: string) => `${b.q}${mid}${y ? String(b.y).padStart(2, '0').padStart(y.length, '20') : ''}`).replace(HEAD_Y, (m, y: string) => m.replace(y, `20${String(b.y).padStart(2, '0')}`))
+}
+/** 4분기 보고서의 연간 비교 기간(["2023", "2024"]). 이번 기간이 4분기이고 수치 파일에 연도 값이 있을 때만 */
+function annual(calc: CalcResult[], latest: string): [string, string] | undefined {
+  const p = period(latest)
+  if (p?.q !== 4) return undefined
+  const m = calc.map((c) => /^(\d{4})→(\d{4})$/.exec(c.period)).find((x) => x && (p.y === undefined || Number(x[2]!.slice(-2)) === p.y))
+  return m ? [m[1]!, m[2]!] : undefined
 }
 /** "4Q24" → "4Q23". 연도 없는 분기·연도면 없다 */
 function sameQuarterLastYear(label: string): string | undefined {
