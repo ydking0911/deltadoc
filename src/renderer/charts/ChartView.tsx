@@ -3,14 +3,14 @@ import * as echarts from 'echarts'
 import { useEffect, useRef } from 'react'
 import type { ChartSpec } from '../../shared/charts'
 import type { SourceRef } from '../../shared/sources'
-import { sourcesAt, toEChartsOption } from './to-echarts'
+import { COLORS, sourcesAt, toEChartsOption, type Palette } from './to-echarts'
 
-export function ChartView({ spec, height = 220, onPick }: { spec: ChartSpec; height?: number; onPick?: (sources: SourceRef[]) => void }) {
+export function ChartView({ spec, height = 220, onPick, palette = COLORS }: { spec: ChartSpec; height?: number; onPick?: (sources: SourceRef[]) => void; palette?: Palette }) {
   const el = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!el.current) return
     const chart = echarts.init(el.current, undefined, { renderer: 'svg' })
-    chart.setOption(toEChartsOption(spec))
+    chart.setOption(toEChartsOption(spec, palette))
     chart.on('click', (p) => onPick?.(sourcesAt(spec, (p.data as { ref?: never } | undefined)?.ref)))
     const resize = new ResizeObserver(() => chart.resize())
     resize.observe(el.current)
@@ -18,6 +18,6 @@ export function ChartView({ spec, height = 220, onPick }: { spec: ChartSpec; hei
       resize.disconnect()
       chart.dispose()
     }
-  }, [spec, onPick])
+  }, [spec, onPick, palette])
   return <div ref={el} style={{ width: '100%', height }} role="img" aria-label={spec.title} />
 }

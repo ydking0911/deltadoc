@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "install-electron",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
     "check": "tsc --noEmit && vitest run",
     "test": "vitest run",
     "preview:data": "node preview/build-cards.ts",
@@ -14,6 +18,8 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.6.1",
+    "electron-vite": "6.0.0",
     "typescript": "6.0.3",
     "vite": "8.4.2",
     "vitest": "5.1.2"
@@ -21,7 +27,9 @@
   "dependencies": {
     "echarts": "6.1.0",
     "exceljs": "4.4.0",
+    "kordoc": "4.25.56",
     "react": "19.3.1",
     "react-dom": "19.3.1"
-  }
+  },
+  "main": "out/main/index.js"
 }
