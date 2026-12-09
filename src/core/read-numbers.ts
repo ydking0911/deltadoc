@@ -119,8 +119,38 @@ export function readNumbers(sheet: CellSheet, rules: BreakdownRule[] = [], reven
     })
     return total && parts.length >= 2 ? [{ total, parts }] : []
   })
+  for (const b of sumsBelow(items)) {
+    if (breakdowns.some((x) => x.total === b.total)) continue
+    breakdowns.push(b)
+    notes.push(`${b.total} = ${b.parts.map((p) => p.item).join(' + ')}`)
+  }
   return {
     input: { items, period: quarterly ? '분기' : '년', ...(revenue && profit ? { margin: { revenue, profit } } : {}), breakdowns },
     notes,
   }
+}
+
+/**
+ * 행 순서로 합계 구조를 찾는다 (실제 IR의 매출 → 부문 → 사업, 영업비용 → 비용 항목).
+ * 이익 행을 만나면 멈춘다. 바로 아래 행부터 더해 가며(이미 찾은 하위 행은 건너뜀) 모든 기간에 합이 같아지면 하위 항목이다. 반올림 차이는 0.1%까지 본다.
+ */
+function sumsBelow(items: InterpretInput['items']): Breakdown[] {
+  const end = items.map((_, i) => i) // 행 i의 하위 행이 끝나는 곳
+  const out: Breakdown[] = []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const total = items[i]!.periods.map((p) => p.value)
+    const same = (acc: number[]) => acc.every((a, k) => Math.abs(a - total[k]!) <= Math.max(1, Math.abs(total[k]!) * 0.001))
+    let acc = total.map(() => 0)
+    const kids: number[] = []
+    // 이익 행은 하위 항목이 아니다 (영업수익 = 영업비용 + 영업이익은 맞지만 구성이 아니다)
+    for (let j = i + 1; j < items.length && items[j]!.unit === items[i]!.unit && !items[j]!.profit; j = end[j]! + 1) {
+      kids.push(j)
+      acc = acc.map((a, k) => a + (items[j]!.periods[k]?.value ?? NaN))
+      if (same(acc)) break
+    }
+    if (kids.length < 2 || !same(acc)) continue
+    end[i] = end[kids.at(-1)!]!
+    out.unshift({ total: items[i]!.item, parts: kids.map((k) => ({ item: items[k]!.item, sign: 1 as const })) })
+  }
+  return out
 }

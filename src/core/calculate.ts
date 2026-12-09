@@ -5,7 +5,7 @@ import type { SourceRef } from '../shared/sources'
 import { calcId, rate, streak, type ItemSeries } from './find-patterns.ts'
 import type { InterpretInput } from './interpret.ts'
 
-export type CalcKind = 'value' | 'change' | 'rate' | 'margin' | 'margin-pp' | 'streak' | 'contribution' | 'share'
+export type CalcKind = 'value' | 'change' | 'rate' | 'margin' | 'margin-pp' | 'streak' | 'contribution' | 'share' | 'mix'
 
 export interface CalcResult {
   id: string // 'rate:영업이익:3Q→4Q'
@@ -57,6 +57,19 @@ export function calculate(input: InterpretInput): CalcResult[] {
       const name = `${op.item}률`
       for (const p of m) add('margin', name, p.label, p.value, '%', [p])
       for (const pair of [...consecutive(m), ...sameQuarter(m)]) add('margin-pp', name, span(pair), pair[1].value - pair[0].value, '%p', pair)
+    }
+  }
+
+  // 구성비: 모두 더하는 구성(매출 = 부문 합)이면 기간마다 하위 항목 비중. 실제 IR의 "매출 비중: 플랫폼 54%, 콘텐츠 46%"
+  for (const b of input.breakdowns ?? []) {
+    const total = byName.get(b.total)
+    if (!total || b.parts.some((p) => p.sign !== 1)) continue
+    for (const part of b.parts) {
+      const ps = byName.get(part.item)
+      ps?.periods.forEach((p, i) => {
+        const t = total.periods[i]
+        if (t && t.label === p.label && t.value !== 0) add('mix', `${b.total}/${part.item}`, p.label, (p.value / t.value) * 100, '%', [p, t])
+      })
     }
   }
 

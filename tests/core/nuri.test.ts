@@ -7,7 +7,7 @@ import { calculate } from '../../src/core/calculate'
 import { numberNames } from '../../src/core/find-patterns'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
 import { readNumbers, type BreakdownRule } from '../../src/core/read-numbers'
-import { applyLines, blocks, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, figureLines, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { reportUnit, scaleInput } from '../../src/core/units'
 import { aliases } from '../config'
@@ -47,9 +47,25 @@ describe('누리 (IR 형식)', () => {
     expect(lines.filter((l) => l.location.startsWith(`b${kpi}:`))).toEqual([])
   })
 
-  it('표를 고친 뒤 남은 지난 값은 한 줄 수치·글머리표·주요 지표 표에만 있다 (다음 작업)', async () => {
-    const { calc, periods, lines } = await setup()
-    const left = new Set(staleValues(q3, lines, calc, periods.at(-2)!, periods).map((p) => blocks(q3)[Number(p.match(/^b(\d+)/)![1])]!.slice(0, 12)))
-    expect([...left].every((b) => !b.startsWith('| (단위'))).toBe(true)
+  it('한 줄 수치: YoY·QoQ, 흑자전환, 기간 이름, 매출 비중을 바꿔 목표 보고서와 같다 (연간 "│ FY24" 덧붙임은 아직)', async () => {
+    const { calc, pairs, periods } = await setup()
+    const lines = figureLines(q3, calc, pairs, periods)
+    const want = (start: string) => expected.find((b) => b.startsWith(start))!.replace(/ │ FY\d{2} [+\-]?\d+% YoY/, '')
+    expect(lines.map((l) => l.after)).toEqual([
+      want('총 매출'),
+      want('4Q24 +6%'), // 커머스 부문 제목 아래
+      want('4Q24 +17%'), // 서비스 부문 제목 아래
+      want('영업이익 4Q24'),
+      want('당기순이익 4Q24'),
+    ])
+    expect(lines[0]!.after).toBe('총 매출 +9% YoY, +11% QoQ. 4분기 매출 비중은 커머스 65.4%, 서비스 34.6%입니다.')
+    expect(reviewNumbers(lines, calc)).toEqual([])
+  })
+
+  it('표와 한 줄 수치를 고친 뒤 남은 지난 값은 글머리표와 주요 지표 표에만 있다 (다음 작업)', async () => {
+    const { calc, pairs, periods, lines } = await setup()
+    const all = [...lines, ...figureLines(q3, calc, pairs, periods)]
+    const left = new Set(staleValues(q3, all, calc, periods.at(-2)!, periods).map((p) => blocks(q3)[Number(p.match(/^b(\d+)/)![1])]!.slice(0, 6)))
+    expect([...left].every((b) => b.startsWith('- ') || b.startsWith('| 구분'))).toBe(true)
   })
 })

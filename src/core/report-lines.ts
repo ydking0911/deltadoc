@@ -105,6 +105,77 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
   return out
 }
 
+/** 한 줄 수치의 증감률 자리: "+11% YoY", "-0.9%pt QoQ", "흑자전환 YoY" */
+const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:전환|지속))(\s*)(YoY|QoQ)/g
+
+/**
+ * 한 줄 수치 갱신 줄. 표처럼 사용자 선택 없이 들어간다 (숫자만 바뀌고 틀은 지난 보고서 그대로).
+ * "총 매출 +11% YoY, +3% QoQ", 부문 제목 아래 "3Q24 +5% YoY, +2% QoQ", "영업이익 3Q24 -11% YoY, -23% QoQ" 같은 문단.
+ * 항목은 문단 앞(증감률 앞)에 나온 이름, 없으면 바로 위 제목의 이름. YoY는 지난해 같은 분기, QoQ는 바로 앞 분기.
+ * 같은 문단의 기간 이름(3Q24, 3분기)과 "비중은 커머스 61.5%, 서비스 38.5%"의 구성비도 바꾼다.
+ * 글머리표(- …)는 사람이 쓴 설명이라 건드리지 않는다. ponytail: "FY24 +7% YoY" 같은 연간 수치는 아직 안 바꾼다
+ */
+export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
+  const value = (id: string) => calc.find((c) => c.id === id)
+  const [prev, latest] = [periods.at(-2), periods.at(-1)]
+  if (!prev || !latest) return []
+  const yoy = sameQuarterLastYear(latest)
+  const bs = blocks(markdown)
+  const out: ChangeLine[] = []
+  bs.forEach((b, bi) => {
+    const pair = figureItem(bs, bi, pairs)
+    if (!pair) return
+    const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
+    const basis: string[] = []
+    let after = b.replace(FIGURE, (all, old: string, gap: string, kind: string) => {
+      const from = kind === 'YoY' ? yoy : prev
+      if (!from) return all
+      const v = value(`${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${from}→${latest}`)
+      if (v) {
+        basis.push(v.id)
+        const d = old.match(/\.(\d+)%/)?.[1]?.length ?? 0
+        return `${format(v.value, old, old.match(/%\w*$/)![0], false, d === 0 && Math.abs(v.value) < 1 ? 1 : d)}${gap}${kind}`
+      }
+      // 증감률이 없다(부호가 바뀜). 적자전환·흑자전환·적자지속으로 쓴다
+      const [b0, b1] = [from, latest].map((p) => value(`value:${pair.numbers}:${p}`))
+      if (!b0 || !b1) return all
+      basis.push(b0.id, b1.id)
+      const sp = / /.test(old) ? ' ' : ''
+      return `${b1.value < 0 ? (b0.value < 0 ? `적자${sp}지속` : `적자${sp}전환`) : `흑자${sp}전환`}${gap}${kind}`
+    })
+    // 구성비: "비중은 커머스 61.5%, 서비스 38.5%" → 이번 분기 비중. 이름은 하위 항목 이름의 앞부분이면 된다
+    after = after.replace(/비중[\s\S]*$/, (list: string) =>
+      list.replace(/([^\s,]+)\s+(\d+(?:\.\d+)?)%/g, (m, name: string, old: string) => {
+        const v = calc.find((c) => c.kind === 'mix' && c.period === latest && c.item.startsWith(`${pair.numbers}/`) && c.item.split('/')[1]!.startsWith(name))
+        if (!v) return m
+        basis.push(v.id)
+        return `${name} ${format(v.value, `${old}%`, '%')}`
+      }),
+    )
+    // 기간 이름: 지난 보고서의 이번 기간(3Q24, 3분기) → 이번 기간
+    const [a, z] = [period(prev)!, period(latest)!]
+    after = after.replace(/\b([1-4])Q(\d{2})\b/g, (m) => (m === prev ? latest : m))
+    if (a.q && z.q) after = after.replaceAll(`${a.q}분기`, `${z.q}분기`)
+    if (after !== b) out.push(line(`b${bi}`, b, after, basis))
+  })
+  return out
+}
+
+/** bi번째 블록이 한 줄 수치면 그 항목. 이름은 증감률 앞에서 찾고, 없으면 바로 위 제목에서 찾는다 */
+function figureItem(bs: string[], bi: number, pairs: ItemPair[]): ItemPair | undefined {
+  const b = bs[bi]!
+  if (b.startsWith('#') || isTable(b) || b.startsWith('- ')) return undefined
+  const first = b.search(FIGURE)
+  if (first < 0) return undefined
+  const named = (text: string) => {
+    const hits = pairs.filter((p) => text.includes(p.report)).sort((x, y) => y.report.length - x.report.length)
+    // 가장 긴 이름이 다른 이름을 모두 품을 때만 하나로 본다("영업이익률"은 "영업이익"을 품는다). "영업이익 / 당기순이익" 같은 제목은 모른다
+    return hits.length && hits.every((h) => hits[0]!.report.includes(h.report)) ? hits[0] : undefined
+  }
+  const heading = bs.slice(0, bi).findLast((x) => x.startsWith('#'))
+  return named(b.slice(0, first)) ?? (heading ? named(heading) : undefined)
+}
+
 /** 지난 보고서에서 항목 이름으로 시작하는 문단의 항목(수치 파일 이름). findPatterns 의 mentioned 로 넘긴다 */
 export function mentionedItems(markdown: string, pairs: ItemPair[]): string[] {
   const bs = blocks(markdown)
@@ -127,10 +198,14 @@ export function paragraphLine(markdown: string, selection: Selection, choiceIds:
     // 원인·전망은 출처 문장이 근거다. 해석의 출처는 셀이라 넣지 않는다 (계산 결과 ID로 대조한다)
     ...[selection.cause, selection.outlook].flatMap((p) => (p && 'option' in p ? (p.option.sources ?? []).map((s) => s.text) : [])),
   ]
+  // 한 줄 수치("영업이익 3Q24 -11% YoY, …")는 figureLines가 고치므로 카드 문장은 그 뒤에 새 문단으로 넣는다
+  const figure = (i: number) => figureItem(bs, i, pairs) !== undefined
   for (const name of names) {
-    const at = bs.findIndex((b) => startsWithTopic(b, name))
+    const at = bs.findIndex((b, i) => startsWithTopic(b, name) && !figure(i))
     if (at >= 0) return line(`b${at}`, bs[at]!, after, basis, choiceIds)
   }
+  const fig = bs.findIndex((_, i) => names.includes(figureItem(bs, i, pairs)?.report ?? ''))
+  if (fig >= 0) return line(`b${fig}+${report}`, '', after, basis, choiceIds)
   const topics = pairs.map((p) => p.report)
   const last = bs.findLastIndex((b) => topics.some((t) => startsWithTopic(b, t)))
   // 새 문단 위치에 항목 이름을 붙인다. 같은 항목(급변·이익률)은 한 문단으로 합치고, 다른 항목은 따로 넣는다
@@ -217,7 +292,7 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
  */
 export function staleValues(markdown: string, lines: ChangeLine[], calc: CalcResult[], last: string, labels: string[] = []): string[] {
   const old = calc.filter(
-    (c) => ((c.kind === 'value' || c.kind === 'margin') && c.period === last) || ((c.kind === 'rate' || c.kind === 'margin-pp') && c.period.endsWith(`→${last}`)),
+    (c) => ((c.kind === 'value' || c.kind === 'margin' || c.kind === 'mix') && c.period === last) || ((c.kind === 'rate' || c.kind === 'margin-pp') && c.period.endsWith(`→${last}`)),
   )
   const touched = new Set(lines.map((l) => l.location))
   const problems: string[] = []

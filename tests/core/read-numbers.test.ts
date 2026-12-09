@@ -22,7 +22,7 @@ describe('readNumbers', () => {
       '1Q 510000 손익계산서!F3', '2Q 542300 손익계산서!G3', '3Q 520100 손익계산서!H3', '4Q 529500 손익계산서!I3',
     ])
     expect(input.margin).toEqual({ revenue: '영업수익', profit: '영업이익' })
-    expect(input.breakdowns!.map((b) => b.total)).toEqual(['영업이익', '법인세비용차감전순이익', '당기순이익(손실)'])
+    expect(input.breakdowns!.map((b) => b.total)).toEqual(['영업이익', '법인세비용차감전순이익', '당기순이익(손실)', '영업비용']) // 영업비용 = 인건비 + 마케팅비 + 기타영업비용은 행 순서로 찾는다
     const handWritten = (await hanbit()).input
     expect(findPatterns(input, thresholds).map((c) => c.id)).toEqual(findPatterns(handWritten, thresholds).map((c) => c.id))
     expect(interpret(findPatterns(input, thresholds), input)['qoq:영업이익']![0]!.label).toContain('영업이익 -14,400 중 가장 큰 요인은 영업비용 증가(-23,800)')

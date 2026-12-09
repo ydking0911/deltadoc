@@ -9,7 +9,7 @@ import { missingBasis, unmatchedNumbers } from '../src/core/check-numbers.ts'
 import { findPatterns, numberNames } from '../src/core/find-patterns.ts'
 import { interpret } from '../src/core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown } from '../src/core/match-items.ts'
-import { mentionedItems, paragraphLine, tableLines } from '../src/core/report-lines.ts'
+import { figureLines, mentionedItems, paragraphLine, tableLines } from '../src/core/report-lines.ts'
 import { reportUnit, scaleInput } from '../src/core/units.ts'
 import { reviewNumbers } from '../src/core/review.ts'
 import { wordings } from '../src/core/wordings.ts'
@@ -66,7 +66,7 @@ const periods = input.items[0]?.periods.map((p) => p.label) ?? []
 const report = markdown && {
   name: path.basename(reportPath!),
   markdown,
-  table: tableLines(markdown, calc, pairs, periods),
+  table: [...tableLines(markdown, calc, pairs, periods), ...figureLines(markdown, calc, pairs, periods)],
   paragraphs: Object.fromEntries(cards.flatMap((card) => words[card.id]!.map((w) => [w.id, paragraphLine(markdown, { card, wording: { option: w }, interpretation: null, cause: null, outlook: null }, [w.id], pairs)]))),
   calc,
   last: periods.at(-2),
