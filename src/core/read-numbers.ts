@@ -66,10 +66,17 @@ export function readNumbers(sheet: CellSheet, rules: BreakdownRule[] = [], reven
     const v = t === undefined ? null : parseNumber(t)
     return v === null ? null : { label, value: v, sources: [{ file: 'numbers', at: `${sheet.name}!${addr(r, c).address}`, text: addr(r, c).text }] }
   }
+  // 다음 표의 머리 행. 값 2,000이 셀 글자로 "2000"이면 연도처럼 보이므로, 분기 자료는 분기 이름만 세고 연간 자료는 겹치지 않는 연도만 센다
+  const nextHead = (cs: Map<number, string>) => {
+    const ts = [...cs.values()]
+    if (quarterly) return ts.filter((t) => QUARTER.test(t)).length >= 2
+    const ys = ts.filter((t) => YEAR.test(t))
+    return new Set(ys).size >= 2
+  }
   const items: InterpretInput['items'] = []
   for (const [r, cs] of [...rows.entries()].sort((a, b) => a[0] - b[0])) {
     if (r <= headRow[0]) continue
-    if (headCount(cs) >= 2) {
+    if (nextHead(cs)) {
       notes.push(`${r}행부터는 다음 표라 읽지 않음`)
       break
     }

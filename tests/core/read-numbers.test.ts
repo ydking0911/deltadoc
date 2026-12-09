@@ -28,6 +28,15 @@ describe('readNumbers', () => {
     expect(interpret(findPatterns(input, thresholds), input)['qoq:영업이익']![0]!.label).toContain('영업이익 -14,400 중 가장 큰 요인은 영업비용 증가(-23,800)')
   })
 
+  it('합성 누리 xlsx: 값 2,000이 연도처럼 보여도 표를 끝까지 읽고, 아래 주요 지표 표에서 멈춘다', async () => {
+    const [sheet] = await readCells(path.join(root, 'fixtures/numbers/nuri.xlsx'))
+    const { input, notes } = readNumbers(sheet!, rules)
+    expect(notes[0]).toContain('분기 1Q23, 2Q23, 3Q23, 4Q23, 1Q24, 2Q24, 3Q24, 4Q24, 전년 대비 2023 → 2024')
+    expect(notes[1]).toBe('24행부터는 다음 표라 읽지 않음')
+    expect(input.items).toHaveLength(20)
+    expect(input.items.find((s) => s.item === '기타비용')!.periods.map((p) => p.value)).toEqual([1000, 2000, 800, 18000, 900, 1000, 2000, 1000])
+  })
+
   it('연간 CSV(내림차순 연도, 단위 열, 구분 행, 비율 행): 금액 행만 오름차순 연도로 읽는다', () => {
     const csv = ['구분,2025,2024,2023,단위', '손익계산서,,,,백만원', '매출액,"1,200",1000,900,백만원', '영업이익,120,100,95,백만원', '부채비율,80.1,79.0,78.5,%'].join('\n')
     const { input, notes } = readNumbers(csvCells(csv, '요약.csv'), rules)
