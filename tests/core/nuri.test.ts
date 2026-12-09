@@ -40,11 +40,13 @@ describe('누리 (IR 형식)', () => {
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
 
-  it('제목의 "3분기"도 바꾸고, 수치 파일에 없는 주요 지표 표는 머리도 밀지 않는다', async () => {
-    const { lines } = await setup()
+  it('제목의 "3분기"도 바꾸고, 주요 지표 표(행마다 단위)는 적힌 단위 그대로 채워 목표 보고서와 같다', async () => {
+    const { calc, lines } = await setup()
     expect(lines.find((l) => l.location === 'b0')?.after).toBe('# 가상기업 누리 2024년 4분기 실적')
-    const kpi = blocks(q3).findIndex((b) => b.startsWith('| 구분 | 단위'))
-    expect(lines.filter((l) => l.location.startsWith(`b${kpi}:`))).toEqual([])
+    const kpi = (bs: string[]) => bs.find((b) => b.startsWith('| 구분 | 단위'))!
+    // 거래액은 십억원 그대로(보고서 단위 억원으로 바꾸지 않는다). QoQ 열은 "5%", "0.4%"라 1% 이상은 정수, 미만만 소수 한 자리
+    expect(kpi(blocks(applyLines(q3, lines)))).toBe(kpi(expected))
+    expect(reviewNumbers(lines, calc)).toEqual([])
   })
 
   it('한 줄 수치: YoY·QoQ, 흑자전환, 기간 이름, 매출 비중을 바꿔 목표 보고서와 같다 (연간 "│ FY24" 덧붙임은 아직)', async () => {
@@ -70,7 +72,7 @@ describe('누리 (IR 형식)', () => {
     // 글머리표·각주 줄은 바꾸거나 묻는다. 빠지는 줄이 없다
     const lineCount = blocks(q3).filter((b) => /^(- |\d+\) )/.test(b)).reduce((n, b) => n + b.split('\n').length, 0)
     expect(auto.length + ask.length).toBe(lineCount)
-    // 초안은 방향이 적힌 줄의 항목 바로 뒤 증감률만 바꾼다. 거래액(수치 파일에 없음)은 그대로라 지난 값으로 남는다
+    // 초안은 방향이 적힌 줄의 항목 바로 뒤 증감률만 바꾼다. 거래액 금액(조·억원으로 적힘)은 그대로 둔다
     const commerce = ask.find((a) => a.before.startsWith('- (YoY) 온라인몰'))!
     expect(commerce.draft).toBe('- (YoY) 온라인몰 +11%, 거래액 1조 3,300억원(+10%)으로 늘어난 영향. 광고 -2%, 내수 경기 둔화로 광고주 집행 축소')
     expect(commerce.stale.length).toBeGreaterThan(0)
@@ -78,13 +80,13 @@ describe('누리 (IR 형식)', () => {
     expect(ask.find((a) => a.before.includes('제외 시 영업이익 83억원(+54% YoY)'))!.draft).toContain('83억원(+54% YoY)')
   })
 
-  it('표·한 줄 수치·글머리표를 고치고 설명 줄을 사용자가 다룬 뒤 남은 지난 값은 주요 지표 표에만 있다 (다음 작업)', async () => {
+  it('표·한 줄 수치·글머리표를 고치고 설명 줄을 사용자가 다루면 지난 값이 남지 않는다', async () => {
     const { calc, pairs, periods, lines } = await setup()
     const { auto, ask } = bulletLines(q3, calc, pairs, periods)
     const answered = ask.map((a) => ({ location: a.location, before: a.before, after: '', basis: [], choiceIds: ['q'] }))
     const all = [...lines, ...figureLines(q3, calc, pairs, periods), ...auto, ...answered]
     const left = new Set(staleValues(q3, all, calc, periods.at(-2)!, periods).map((p) => blocks(q3)[Number(p.match(/^b(\d+)/)![1])]!.slice(0, 6)))
-    expect([...left]).toEqual(['| 구분 |'])
+    expect([...left]).toEqual([])
     expect(lines.find((l) => l.before === '3분기 증감 분석')?.after).toBe('4분기 증감 분석')
   })
 })

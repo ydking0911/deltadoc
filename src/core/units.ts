@@ -19,7 +19,7 @@ export function scaleInput(input: InterpretInput, to: string): InterpretInput {
     ...input,
     items: input.items.map((s) => {
       const k = scale(s.unit)
-      if (k === 1) return s
+      if (k === 1 || s.extra) return s // 주요 지표 표는 행에 적힌 단위로 쓴다
       const p = <T extends { value: number }>(x: T): T => ({ ...x, value: x.value * k })
       return {
         ...s,

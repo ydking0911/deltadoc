@@ -25,6 +25,8 @@ export interface ItemSeries {
   lastYear?: ChartPoint[]
   /** 이익 항목이면 흑자↔적자 전환을 본다 */
   profit?: boolean
+  /** 손익 표 아래 주요 지표 표의 항목. 보고서 표 칸에만 쓴다: 카드를 내지 않고 보고서 단위로 바꾸지 않는다 */
+  extra?: boolean
 }
 
 export interface PatternInput {
@@ -49,7 +51,7 @@ const FIRST = Number.MAX_SAFE_INTEGER // 부호 전환은 기준값이 없으므
 const LAST = 0 // 변동 없음은 넘은 것이 아니므로 맨 뒤
 
 export function findPatterns(input: PatternInput, t: Thresholds): Card[] {
-  const found = input.items.flatMap((s) => itemPatterns(s, t, input.period ?? '분기', input.mentioned?.includes(s.item) ?? false))
+  const found = input.items.filter((s) => !s.extra).flatMap((s) => itemPatterns(s, t, input.period ?? '분기', input.mentioned?.includes(s.item) ?? false))
   const margin = input.margin && marginPattern(input.items, input.margin, t)
   if (margin) found.push(margin)
   // 지난 보고서에 문장이 있는 항목의 카드를 먼저 묻는다. 고르지 않으면 그 문단에 지난 값이 남아 검수에서 멈추기 때문이다.

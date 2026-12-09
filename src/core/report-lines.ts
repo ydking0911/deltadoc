@@ -52,8 +52,13 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
       return h.includes('대비') && ca && cb ? [ca, cb] : undefined
     }
     const spans = head.map((h, c) => (next[c] ? undefined : span(h)))
-    // 비교 열의 소수 자리: 열에서 가장 많은 자리 수(실제 IR은 "10%"로 쓰고 1% 미만만 "0.7%")
-    const places = head.map((_, c) => mode(body.map(({ r }) => r[c]?.match(/\.(\d+)%$/)?.[1]?.length ?? (/^[+\-−]?[\d,]+%$/.test(r[c] ?? '') ? 0 : -1)).filter((d) => d >= 0)))
+    // 비교 열의 소수 자리: 1% 이상인 칸에서 가장 많은 자리 수(실제 IR은 "10%"로 쓰고 1% 미만만 "0.7%". "5%", "0.4%", "-0.2%" 열은 0자리)
+    const places = head.map((_, c) =>
+      mode(body.flatMap(({ r }) => {
+        const m = r[c]?.match(/^[+\-−]?([\d,]+)(?:\.(\d+))?%$/)
+        return m && Number(m[1]!.replace(/,/g, '')) >= 1 ? [m[2]?.length ?? 0] : []
+      })),
+    )
     // + 부호: 열에 부호 없는 양수(실제 IR의 "10%")가 있으면 붙이지 않는다. 없으면 지난 칸에 부호가 있을 때 붙인다
     const plus = head.map((_, c) => !body.some(({ r }) => /^\d/.test(r[c] ?? '') && /%\w*$/.test(r[c] ?? '')))
     // 음수를 괄호로 쓰는 표(실제 IR의 "(1,917)")면 따라 쓴다

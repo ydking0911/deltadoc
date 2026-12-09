@@ -28,12 +28,13 @@ describe('readNumbers', () => {
     expect(interpret(findPatterns(input, thresholds), input)['qoq:영업이익']![0]!.label).toContain('영업이익 -14,400 중 가장 큰 요인은 영업비용 증가(-23,800)')
   })
 
-  it('합성 누리 xlsx: 값 2,000이 연도처럼 보여도 표를 끝까지 읽고, 아래 주요 지표 표에서 멈춘다', async () => {
+  it('합성 누리 xlsx: 값 2,000이 연도처럼 보여도 표를 끝까지 읽고, 아래 주요 지표 표는 행에 적힌 단위로 이어 읽는다', async () => {
     const [sheet] = await readCells(path.join(root, 'fixtures/numbers/nuri.xlsx'))
     const { input, notes } = readNumbers(sheet!, rules)
     expect(notes[0]).toContain('분기 1Q23, 2Q23, 3Q23, 4Q23, 1Q24, 2Q24, 3Q24, 4Q24, 전년 대비 2023 → 2024')
-    expect(notes[1]).toBe('24행부터는 다음 표라 읽지 않음')
-    expect(input.items).toHaveLength(20)
+    expect(notes[1]).toContain('24행부터 다음 표(주요 지표)도 읽음')
+    expect(input.items).toHaveLength(23)
+    expect(input.items.filter((s) => s.extra).map((s) => `${s.item}[${s.unit}]`)).toEqual(['거래액[십억원]', '월간 이용자(MAU)[천명]', '임직원 수[명]'])
     expect(input.items.find((s) => s.item === '기타비용')!.periods.map((p) => p.value)).toEqual([1000, 2000, 800, 18000, 900, 1000, 2000, 1000])
   })
 
@@ -55,5 +56,14 @@ describe('readNumbers', () => {
 
   it('기간 머리가 없으면 이유를 알린다', () => {
     expect(() => readNumbers(csvCells('항목,값\n매출,1', 'x.csv'))).toThrow('머리 행을 찾지 못했습니다')
+  })
+
+  it('단위 열 없는 다음 표(카카오 재무상태표 배치)는 읽지 않고, 단위 열 있는 다음 표 항목은 카드를 내지 않는다', () => {
+    const balance = '항목,1Q,2Q\n매출,100,120\n\n항목,1Q,2Q\n자산총계,900,950'
+    expect(readNumbers(csvCells(balance, 'a.csv')).input.items.map((s) => s.item)).toEqual(['매출'])
+    const kpi = '항목,단위,1Q,2Q\n매출,백만원,100,200\n\n주요 지표,단위,1Q,2Q\n거래액,십억원,10,30\n비중,%,5,6'
+    const { input } = readNumbers(csvCells(kpi, 'b.csv'))
+    expect(input.items.map((s) => `${s.item}${s.extra ? '*' : ''}`)).toEqual(['매출', '거래액*'])
+    expect(findPatterns(input, thresholds).map((c) => c.id).filter((id) => id.includes('거래액'))).toEqual([])
   })
 })
