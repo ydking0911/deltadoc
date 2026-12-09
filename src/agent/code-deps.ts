@@ -6,7 +6,7 @@ import { checkSources, numberParagraphs, type SourceCandidate } from '../core/fi
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, type ItemPair } from '../core/match-items.ts'
-import { applyLines, blocks, bulletLines, compareReports, figureLines, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
+import { applyLines, blocks, bulletLines, compareReports, figureLines, figureQuestions, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { wordings } from '../core/wordings.ts'
@@ -97,7 +97,9 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     oldLines(c) {
       const latest = c.periods.at(-1) ?? ''
       const basis = [...c.calc.filter((x) => x.period === latest || x.period.endsWith(`→${latest}`)).map((x) => x.id), ...(memo.trim() ? [memo] : [])]
-      return bulletLines(c.report, c.calc, c.pairs, c.periods).ask.map((a) => ({ ...a, basis }))
+      // 초안이 쓴 계산 결과(연간 증감률 등)도 근거로 둔다
+      const asks = [...figureQuestions(c.report, c.calc, c.pairs, c.periods), ...bulletLines(c.report, c.calc, c.pairs, c.periods).ask]
+      return asks.map((a) => ({ ...a, basis: [...new Set([...a.basis, ...basis])] }))
     },
     compose: async (selection, ids) => [paragraphLine(report, selection, ids, calc!.pairs)],
     review: (lines) => [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)],
