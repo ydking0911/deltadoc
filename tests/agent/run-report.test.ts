@@ -140,10 +140,54 @@ describe('runReport', () => {
           attempts.push(attempt),
           [{ location: 'p-op', before: '', after: s.card.title, basis: [], choiceIds: ids }]
         ),
-        review: () => (reviews++ === 0 ? ['숫자 37,700이 남아 있다'] : []),
+        review: () => (reviews++ === 1 ? ['숫자 37,700이 남아 있다'] : []), // 0번째는 반영 전 검수(위치가 없어 이 카드 문제로 보이지 않음)
       }),
     )
     expect(attempts).toEqual([1, 2])
+    expect(output).toBe('out.hwpx')
+  })
+
+  it('반영 전 검수는 이 카드 위치의 문제만 보여주고, 걸린 줄의 반영(yes)은 받지 않는다', async () => {
+    const applies: { id: string; problems: string[]; pick: string }[] = []
+    let causes = 0
+    await run(
+      fakeDeps(
+        {
+          compose: async (s, ids) => [{ location: 'p-op', before: '', after: s.cause && 'written' in s.cause ? s.cause.written : '', basis: [], choiceIds: ids }],
+          // 직접 쓴 원인의 근거 없는 숫자는 이 카드 것, p-other 문제는 다른 곳의 것
+          review: (lines) => [...lines.filter((l) => /30%/.test(l.after)).map((l) => `${l.location}: 근거에 없는 숫자 "30%"`), 'p-other: 지난 값이 남아 있다'],
+        },
+        (r) => {
+          if (r.kind !== 'apply') return r.kind === 'cause' ? { requestId: r.id, write: causes++ === 0 ? '외주비가 30% 늘었다' : '외주비가 늘었다' } : defaultAnswer(r)
+          const pick = applies.some((a) => a.id === r.id) ? 'no' : 'yes' // 처음엔 yes, 다시 물으면 no
+          applies.push({ id: r.id, problems: r.problems, pick })
+          return { requestId: r.id, pick }
+        },
+      ),
+    )
+    expect(applies.slice(0, 2)).toEqual([
+      { id: applies[0]!.id, problems: ['p-op: 근거에 없는 숫자 "30%"'], pick: 'yes' },
+      { id: applies[0]!.id, problems: ['p-op: 근거에 없는 숫자 "30%"'], pick: 'no' }, // yes를 받지 않고 같은 질문을 다시 냈다
+    ])
+  })
+
+  it('반영 전 검수에 걸린 카드는 다시 고르기로 고쳐 반영한다', async () => {
+    let causes = 0
+    const asked: string[][] = []
+    const { output } = await run(
+      fakeDeps(
+        {
+          compose: async (s, ids) => [{ location: 'p-op', before: '', after: s.cause && 'written' in s.cause ? s.cause.written : '', basis: [], choiceIds: ids }],
+          review: (lines) => lines.filter((l) => /30%/.test(l.after)).map((l) => `${l.location}: 근거에 없는 숫자 "30%"`),
+        },
+        (r) => {
+          if (r.kind === 'apply') return (asked.push(r.problems), { requestId: r.id, pick: r.problems.length ? 'no' : 'yes' })
+          if (r.kind === 'cause') return { requestId: r.id, write: causes++ === 0 ? '외주비가 30% 늘었다' : '외주비가 늘었다' }
+          return defaultAnswer(r)
+        },
+      ),
+    )
+    expect(asked).toEqual([['p-op: 근거에 없는 숫자 "30%"'], []])
     expect(output).toBe('out.hwpx')
   })
 
@@ -195,7 +239,7 @@ describe('runReport', () => {
       new Set(events.filter((e) => e.type === 'cursor' && e.step === step).map((e) => (e as { agent: string }).agent))
     expect(agentsBy('read')).toEqual(new Set(['find']))
     expect(agentsBy('candidates')).toEqual(new Set(['calc', 'find']))
-    expect(agentsBy('choose')).toEqual(new Set(['edit']))
+    expect(agentsBy('choose')).toEqual(new Set(['edit', 'review'])) // 반영 전 검수
     expect(agentsBy('review')).toEqual(new Set(['review']))
   })
 })

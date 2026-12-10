@@ -31,7 +31,8 @@ export type Question = 'wording' | 'interpretation' | 'cause' | 'outlook'
 export type ChoiceRequest =
   | { id: string; kind: 'include'; card: Card }
   | { id: string; kind: Question; cardId: string; options: Option[] }
-  | { id: string; kind: 'apply'; cardId: string; lines: ChangeLine[] }
+  /** problems: 이 줄들의 검수 결과(근거에 없는 숫자, 남은 지난 값). 있으면 반영할 수 없고 다시 고른다 */
+  | { id: string; kind: 'apply'; cardId: string; lines: ChangeLine[]; problems: string[] }
 
 /** pick: 선택지 ID. include·apply는 'yes' | 'no'. write: 직접 쓴 글. skip: 비워 두기 */
 export type ChoiceAnswer =
