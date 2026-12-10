@@ -28,6 +28,7 @@ export function calculate(input: InterpretInput): CalcResult[] {
   /** 한 항목이 비교하는 쌍: 이어진 기간들, 전년 비교, 지난해 이어진 분기들 */
   const pairsOf = (s: ItemSeries): Pair[] => [
     ...consecutive(s.periods),
+    ...sameQuarter(s.periods),
     ...(s.yoy ? [[s.yoy.before, s.yoy.after] as Pair] : []),
     ...consecutive(s.lastYear ?? []),
   ]
@@ -55,7 +56,7 @@ export function calculate(input: InterpretInput): CalcResult[] {
       })
       const name = `${op.item}률`
       for (const p of m) add('margin', name, p.label, p.value, '%', [p])
-      for (const pair of consecutive(m)) add('margin-pp', name, span(pair), pair[1].value - pair[0].value, '%p', pair)
+      for (const pair of [...consecutive(m), ...sameQuarter(m)]) add('margin-pp', name, span(pair), pair[1].value - pair[0].value, '%p', pair)
     }
   }
 
@@ -80,4 +81,14 @@ export function calculate(input: InterpretInput): CalcResult[] {
 
 function consecutive(points: ChartPoint[]): Pair[] {
   return points.slice(1).map((p, i) => [points[i]!, p])
+}
+
+/** 연도 붙은 분기(1Q23…4Q24)에서 지난해 같은 분기와의 쌍. 분기 보고서의 YoY 열이 쓴다 */
+function sameQuarter(points: ChartPoint[]): Pair[] {
+  const at = new Map(points.map((p) => [p.label, p]))
+  return points.flatMap((p) => {
+    const m = /^([1-4])Q(\d{2})$/.exec(p.label)
+    const before = m && at.get(`${m[1]}Q${String(Number(m[2]) - 1).padStart(2, '0')}`)
+    return before ? [[before, p] as Pair] : []
+  })
 }

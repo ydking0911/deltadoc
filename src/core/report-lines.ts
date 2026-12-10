@@ -29,16 +29,32 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
   const value = (id: string) => calc.find((c) => c.id === id)
   let renamed: { from: string; to: string } | undefined
 
+  const latest = periods.at(-1)!
   bs.forEach((b, bi) => {
     if (!isTable(b)) return
     const rows = b.split('\n').map(cells)
     const head = rows[0]!
-    const at = head.map((h) => periods.findIndex((p) => digits(h) !== undefined && digits(p) === digits(h)))
+    const at = head.map((h) => periodIndex(h, periods))
     // 이번 기간이 이미 있거나 기간 열이 없으면 건드리지 않는다
     if (!at.some((k) => k >= 0) || at.includes(periods.length - 1)) return
+    const body = rows.flatMap((r, ri) => (ri === 0 || /^:?-+:?$/.test(r[0] ?? '') ? [] : [{ r, ri, pair: pairs.find((p) => p.report === r[0]) }]))
+    // 맞춘 행이 하나도 없는 표(주요 지표처럼 수치 파일에 없는 표)는 머리도 밀지 않는다
+    if (!body.some((x) => x.pair)) return
     const next = at.map((k) => (k >= 0 ? periods[k + 1] : undefined))
     const shifted = next.flatMap((p, c) => (p ? [c] : []))
-    const [ca, cb] = shifted.slice(-2)
+    const [ca, cb] = shifted.slice(-2).map((c) => next[c]!)
+    // 비교 열이 보는 두 기간. YoY는 분기 자료면 지난해 같은 분기, QoQ·전분기 대비는 바로 앞 기간, 그 밖의 "대비"는 민 기간 마지막 둘
+    const span = (h: string): [string, string] | undefined => {
+      const sameQ = sameQuarterLastYear(latest)
+      if (/yoy|전년\s*(동기)?\s*(대비|비)/i.test(h)) return sameQ && periods.includes(sameQ) ? [sameQ, latest] : ca && cb ? [ca, cb] : undefined
+      if (/qoq|전분기\s*(대비|비)/i.test(h)) return periods.length >= 2 ? [periods.at(-2)!, latest] : undefined
+      return h.includes('대비') && ca && cb ? [ca, cb] : undefined
+    }
+    const spans = head.map((h, c) => (next[c] ? undefined : span(h)))
+    // 비교 열의 소수 자리: 열에서 가장 많은 자리 수(실제 IR은 "10%"로 쓰고 1% 미만만 "0.7%")
+    const places = head.map((_, c) => mode(body.map(({ r }) => r[c]?.match(/\.(\d+)%$/)?.[1]?.length ?? (/^[+\-−]?[\d,]+%$/.test(r[c] ?? '') ? 0 : -1)).filter((d) => d >= 0)))
+    // + 부호: 열에 부호 없는 양수(실제 IR의 "10%")가 있으면 붙이지 않는다. 없으면 지난 칸에 부호가 있을 때 붙인다
+    const plus = head.map((_, c) => !body.some(({ r }) => /^\d/.test(r[c] ?? '') && /%\w*$/.test(r[c] ?? '')))
     // 음수를 괄호로 쓰는 표(실제 IR의 "(1,917)")면 따라 쓴다
     const paren = rows.some((r) => r.some((x) => /^\([\d,.]+\)$/.test(x)))
     // "적자전환"·"적자지속" 같은 말 표기. 표에 있으면 띄어쓰기까지 따르고, 둘 다 적자인 대비 칸도 말로 쓴다
@@ -47,23 +63,17 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
 
     head.forEach((h, c) => {
       if (!next[c]) return
-      const to = h.replace(digits(h)!, digits(next[c]!)!)
+      const to = relabel(h, next[c]!)
       out.push(line(`b${bi}:r0:c${c}`, h, to, []))
-      if (c === cb) renamed = { from: h, to }
+      if (next[c] === cb) renamed = { from: h, to }
     })
-    rows.forEach((r, ri) => {
-      if (ri === 0 || /^:?-+:?$/.test(r[0] ?? '')) return
-      const pair = pairs.find((p) => p.report === r[0])
+    body.forEach(({ r, ri, pair }) => {
       if (!pair) return // 못 맞춘 행은 그대로 둔다. 지난 값이 남으면 staleValues 가 잡는다
       const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
       r.forEach((cell, c) => {
-        const id =
-          next[c] !== undefined
-            ? `${margin ? 'margin' : 'value'}:${pair.numbers}:${next[c]}`
-            : head[c]?.includes('대비') && ca !== undefined && cb !== undefined
-              ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${next[ca]}→${next[cb]}`
-              : undefined
-        const [b0, b1] = ca !== undefined && cb !== undefined ? [ca, cb].map((k) => value(`value:${pair.numbers}:${next[k]}`)) : []
+        const sp = spans[c]
+        const id = next[c] !== undefined ? `${margin ? 'margin' : 'value'}:${pair.numbers}:${next[c]}` : sp ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${sp[0]}→${sp[1]}` : undefined
+        const [b0, b1] = sp ? sp.map((p) => value(`value:${pair.numbers}:${p}`)) : []
         if (said && id?.startsWith('rate:') && b0 && b1 && b0.value < 0 && b1.value < 0) {
           out.push(line(`b${bi}:r${ri}:c${c}`, cell, word('적자', '지속'), [b0.id, b1.id]))
           return
@@ -71,7 +81,8 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
         const v = id && value(id)
         // 단위 글자는 지난 칸을 따른다 (실제 IR은 "%pt")
         const suffix = v && v.unit.startsWith('%') ? (cell.match(/%\w*$/)?.[0] ?? v.unit) : ''
-        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, suffix, paren), [v.id]))
+        const d = v && v.kind === 'rate' && places[c] !== undefined ? (places[c] === 0 && Math.abs(v.value) < 1 ? 1 : places[c]) : undefined
+        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, suffix, paren, d, plus[c]), [v.id]))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
           const flip = b0 && b1 && Math.sign(b0.value) * Math.sign(b1.value) < 0
@@ -82,8 +93,13 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
   })
 
   if (renamed) {
-    bs.forEach((b, bi) => {
-      if (b.startsWith('#') && b.includes(renamed!.from)) out.push(line(`b${bi}`, b, b.replaceAll(renamed!.from, renamed!.to), []))
+    // 제목은 표 머리 모양("3Q24")이나 "3분기"로 쓴다. ponytail: 해가 바뀌는 4분기 → 1분기의 제목 연도는 아직 안 바꾼다
+    const [a, b] = [period(renamed.from)!, period(renamed.to)!]
+    const forms: [string, string][] = [[renamed.from, renamed.to], ...(a.q && b.q ? [[`${a.q}분기`, `${b.q}분기`] as [string, string]] : [])]
+    bs.forEach((blk, bi) => {
+      if (!blk.startsWith('#')) return
+      const to = forms.reduce((s, [f, t]) => s.replaceAll(f, t), blk)
+      if (to !== blk) out.push(line(`b${bi}`, blk, to, []))
     })
   }
   return out
@@ -230,10 +246,39 @@ const cells = (row: string) =>
     .replace(/^\||\|$/g, '')
     .split('|')
     .map((c) => c.trim())
-/** 기간 이름의 숫자. "3분기" = "3Q" = 3. 숫자 묶음이 둘 이상이면("3Q24") 수치 파일 기간과 맞추지 않는다. ponytail: 연도 붙은 머리는 아직 못 민다 */
-const digits = (s: string) => {
-  const d = s.match(/\d+/g)
-  return d?.length === 1 ? d[0] : undefined
+/** 표 머리·기간 이름 읽기. "3분기" = "3Q" = {q: 3}, "3Q24" = "3Q 2024" = {q: 3, y: 24}, "2024" = "2024년" = {y: 24} */
+const HEAD_Q = /^([1-4])\s*(Q|분기)\s*'?(\d{4}|\d{2})?$/i
+const HEAD_Y = /^((?:19|20)\d{2})\s*년?$/
+function period(s: string): { q?: number; y?: number } | undefined {
+  const t = s.trim()
+  const q = HEAD_Q.exec(t)
+  if (q) return { q: Number(q[1]), ...(q[3] ? { y: Number(q[3].slice(-2)) } : {}) }
+  const y = HEAD_Y.exec(t)
+  return y ? { y: Number(y[1]!.slice(-2)) } : undefined
+}
+/** 표 머리가 수치 파일 기간 몇 번째인가. 연도가 한쪽에만 있으면 맞추지 않는다(한 해 자료의 "3분기"와 "3Q24"는 서로 모른다) */
+function periodIndex(h: string, periods: string[]): number {
+  const a = period(h)
+  if (!a) return -1
+  return periods.findIndex((p) => {
+    const b = period(p)
+    return b !== undefined && a.q === b.q && a.y === b.y
+  })
+}
+/** 머리 글자의 모양을 지키며 기간만 바꾼다: "3분기" → "4분기", "3Q23" → "4Q23", "2023" → "2024" */
+function relabel(h: string, to: string): string {
+  const b = period(to)!
+  return h.trim().replace(HEAD_Q, (_, __, mid: string, y?: string) => `${b.q}${mid}${y ? String(b.y).padStart(2, '0').padStart(y.length, '20') : ''}`).replace(HEAD_Y, (m, y: string) => m.replace(y, `20${String(b.y).padStart(2, '0')}`))
+}
+/** "4Q24" → "4Q23". 연도 없는 분기·연도면 없다 */
+function sameQuarterLastYear(label: string): string | undefined {
+  const p = period(label)
+  return p?.q && p.y !== undefined ? `${p.q}Q${String(p.y - 1).padStart(2, '0')}` : undefined
+}
+const mode = (xs: number[]) => {
+  const n = new Map<number, number>()
+  xs.forEach((x) => n.set(x, (n.get(x) ?? 0) + 1))
+  return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
 }
 const text = (p: Picked) => ('option' in p ? p.option.label : p.written)
 const round = (v: number, d: number) => Number(v.toFixed(d))
@@ -242,11 +287,11 @@ const startsWithTopic = (b: string, name: string) => !b.startsWith('#') && !isTa
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** 지난 칸의 모양(소수 자리, +부호)과 표의 음수 표기(괄호)를 따라 쓴다. suffix는 %, %p 같은 단위 글자. ponytail: △ 표기는 아직 모른다 */
-function format(v: number, old: string, suffix: string, paren = false): string {
-  const d = old.match(/\.(\d+)/)?.[1]?.length ?? 0
+function format(v: number, old: string, suffix: string, paren = false, places?: number, plus = true): string {
+  const d = places ?? old.match(/\.(\d+)/)?.[1]?.length ?? 0
   const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d })
   if (v < 0 && paren && !suffix) return `(${s})`
-  const sign = v < 0 ? '-' : /^[+\-−]/.test(old) && v > 0 ? '+' : ''
+  const sign = v < 0 ? '-' : plus && /^[+\-−]/.test(old) && v > 0 ? '+' : ''
   return `${sign}${s}${suffix}`
 }
 
