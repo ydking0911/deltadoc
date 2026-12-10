@@ -12,7 +12,7 @@ const p = (label: string, value: number): ChartPoint => ({
 const item = (name: string, values: number[], extra: Partial<ItemSeries> = {}): ItemSeries => ({
   item: name,
   unit: '백만원',
-  quarters: values.map((v, i) => p(`${i + 1}Q`, v)),
+  periods: values.map((v, i) => p(`${i + 1}Q`, v)),
   ...extra,
 })
 const ids = (items: ItemSeries[], margin?: { revenue: string; profit: string }) =>
@@ -52,10 +52,10 @@ describe('findPatterns', () => {
   })
 
   it('같은 방향 변화가 3번 이상이면 연속 증가·감소', () => {
-    expect(streak(item('x', [1, 2, 3, 4]).quarters)).toBe(3)
-    expect(streak(item('x', [5, 1, 2, 3]).quarters)).toBe(2)
-    expect(streak(item('x', [4, 3, 2, 1]).quarters)).toBe(-3)
-    expect(streak(item('x', [1, 2, 2]).quarters)).toBe(0)
+    expect(streak(item('x', [1, 2, 3, 4]).periods)).toBe(3)
+    expect(streak(item('x', [5, 1, 2, 3]).periods)).toBe(2)
+    expect(streak(item('x', [4, 3, 2, 1]).periods)).toBe(-3)
+    expect(streak(item('x', [1, 2, 2]).periods)).toBe(0)
     const cards = findPatterns({ items: [item('기타비용', [100, 104, 108, 112])] })
     expect(cards.map((c) => c.title)).toContain('기타비용 3분기 연속 증가')
     expect(ids([item('기타비용', [200, 100, 104, 108])])).not.toContain('streak:기타비용')
@@ -95,8 +95,8 @@ describe('findPatterns', () => {
   })
 
   it('카드에 계산식과 기준, 원본 위치가 붙는다', () => {
-    const [card] = findPatterns({ items: [item('영업이익', [139_260, 86_043])] })
-    expect(card!.evidence).toEqual(['(2Q 86,043 − 1Q 139,260) ÷ 139,260 = -38.2%', '기준: 절댓값 10% 이상'])
+    const [card] = findPatterns({ items: [item('영업이익', [137_700, 85_100])] })
+    expect(card!.evidence).toEqual(['(2Q 85,100 − 1Q 137,700) ÷ 137,700 = -38.2%', '기준: 절댓값 10% 이상'])
     expect(card!.chart.series[0]!.points.every((pt) => pt.sources.length > 0)).toBe(true)
   })
 })

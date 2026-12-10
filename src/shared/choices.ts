@@ -13,12 +13,13 @@ export interface Card {
   chart: ChartSpec
 }
 
-/** 선택지 하나. sources는 근거가 되는 원본 위치(원인·전망은 문단, 해석은 셀), ai는 LLM이 낸 후보 표시 */
+/** 선택지 하나. sources는 근거가 되는 원본 위치(원인·전망은 문단, 해석은 셀), ai는 LLM이 낸 후보 표시, chart는 코드 해석의 그래프 */
 export interface Option {
   id: string
   label: string
   sources?: SourceRef[]
   ai?: boolean
+  chart?: ChartSpec
 }
 
 /** 6절 2~5번. include(1번)와 apply(6번)는 선택지 없이 예/아니오다 */
