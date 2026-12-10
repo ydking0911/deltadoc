@@ -2,10 +2,11 @@
 // 항목 맞추기는 config 이름 짝만, 해석은 코드 해석만, 원인·전망은 직접 쓰기만, 문장은 템플릿 그대로.
 // 파일 읽기와 문서 고치기(kordoc)는 인자로 받는다. agent는 adapters를 직접 import하지 않는다 (CONVENTIONS 4절).
 import { calculate, type CalcResult } from '../core/calculate.ts'
+import { checkInterpretations, checkPolish, type InterpretationCandidate } from '../core/check-llm.ts'
 import { checkSources, numberParagraphs, type SourceCandidate } from '../core/find-sources.ts'
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
-import { matchItems, reportItemsFromMarkdown, type ItemPair } from '../core/match-items.ts'
+import { matchItems, reportItemsFromMarkdown, verifyPairs, type ItemPair } from '../core/match-items.ts'
 import { applyLines, blocks, bulletLines, compareReports, figureLines, figureQuestions, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
@@ -23,6 +24,12 @@ export interface CodeDepsInput {
    * 없으면 후보 없이 사용자가 직접 쓰거나 비운다. 낸 후보는 checkSources 로 거른다
    */
   proposeSources?(cards: Card[], paragraphs: SourceRef[]): Promise<Record<string, SourceCandidate[]>>
+  /** 이름 짝을 못 찾은 보고서 항목의 짝 후보 (LLM). 두 이름이 원문에 있는 것만 verifyPairs 로 받는다 */
+  proposePairs?(numberItems: string[], reportItems: string[]): Promise<{ numbers: string; report: string }[]>
+  /** 카드마다 해석 후보 (LLM). 계산 결과 ID를 근거로 대야 하고, checkInterpretations 로 거른 것만 "AI 후보"로 붙는다 */
+  proposeInterpretations?(cards: Card[], calc: CalcResult[]): Promise<Record<string, InterpretationCandidate[]>>
+  /** 고른 문장들을 지난 문단 말투로 한 문단에 잇는다 (LLM). checkPolish 에 걸리면 이은 그대로 쓴다 */
+  polish?(chosen: string[], lastParagraph: string): Promise<string>
   /** 거른 후보를 기록한다 (화면에는 보이지 않음) */
   onDropped?(cardId: string, dropped: { label: string; reason: string }[]): void
   thresholds: Thresholds
@@ -65,7 +72,15 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     async match({ numbers, report: md }) {
       const unit = reportUnit(md)
       const input = unit ? scaleInput(numbers, unit) : numbers
-      const pairs = matchItems(numberNames(input), reportItemsFromMarkdown(md), i.aliases).pairs
+      const names = numberNames(input)
+      const m = matchItems(names, reportItemsFromMarkdown(md), i.aliases)
+      let pairs = m.pairs
+      const left = [...m.unmatched, ...m.ambiguous.map((a) => a.report)]
+      if (i.proposePairs && left.length) {
+        const free = names.filter((n) => !pairs.some((p) => p.numbers === n))
+        const llm = verifyPairs(await i.proposePairs(free, left), free, md).filter((p) => left.includes(p.report))
+        pairs = [...pairs, ...llm.filter((p, k) => llm.findIndex((q) => q.numbers === p.numbers || q.report === p.report) === k)]
+      }
       return { input, report: md, pairs, mentioned: mentionedItems(md, pairs) }
     },
     calculate(m) {
@@ -73,7 +88,17 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       return calc
     },
     findPatterns: (c) => findPatterns({ ...c.input, mentioned: c.mentioned }, i.thresholds),
-    interpret: async (cards, c) => interpret(cards, c.input),
+    async interpret(cards, c) {
+      const out = interpret(cards, c.input)
+      if (!i.proposeInterpretations) return out
+      const proposed = await i.proposeInterpretations(cards, c.calc)
+      for (const card of cards) {
+        const { options, dropped } = checkInterpretations(card.id, proposed[card.id] ?? [], c.calc)
+        if (dropped.length) i.onDropped?.(card.id, dropped)
+        out[card.id] = [...(out[card.id] ?? []), ...options]
+      }
+      return out
+    },
     async findSources(cards) {
       if (!i.proposeSources) return {} // LLM이 없으면 원인·전망 후보는 없다. 사용자가 직접 쓰거나 비운다
       const paragraphs = [...numberParagraphs(report, 'lastReport'), ...numberParagraphs(memo, 'memo')]
@@ -101,7 +126,19 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       const asks = [...figureQuestions(c.report, c.calc, c.pairs, c.periods), ...bulletLines(c.report, c.calc, c.pairs, c.periods).ask]
       return asks.map((a) => ({ ...a, basis: [...new Set([...a.basis, ...basis])] }))
     },
-    compose: async (selection, ids) => [paragraphLine(report, selection, ids, calc!.pairs)],
+    async compose(selection, ids, attempt) {
+      const l = paragraphLine(report, selection, ids, calc!.pairs)
+      const chosen = [selection.wording, selection.interpretation, selection.cause, selection.outlook].flatMap((p) => (p ? ['option' in p ? p.option.label : p.written] : []))
+      // 다시 만들 때(검수에 걸린 뒤)는 다듬지 않는다. 한 문장이면 이을 것이 없다
+      if (!i.polish || attempt > 1 || chosen.length < 2) return [l]
+      const polished = (await i.polish(chosen, l.before)).trim()
+      const problems = checkPolish(polished, chosen)
+      if (!polished || problems.length) {
+        i.onDropped?.(selection.card.id, (problems.length ? problems : ['빈 문단']).map((reason) => ({ label: polished, reason })))
+        return [l]
+      }
+      return [{ ...l, after: polished }]
+    },
     review: (lines) => [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)],
     patch: (lines) => i.patch(applyLines(report, lines)),
     // 다시 읽은 결과가 기대한 결과(지난 보고서 + 수정 목록)와 블록·표 칸까지 같은지 본다. 고르지 않은 곳이 바뀌어도 잡는다
