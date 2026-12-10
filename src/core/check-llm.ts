@@ -48,9 +48,13 @@ const DOWN = /감소|줄|하락|낮아|악화|축소|작아/
  * ponytail: 말 순서로만 본다. "A가 줄어 B가 늘었다"는 맞게 읽지만 "B가 늘어난 것은 A가 줄어서다" 같은 도치는 각 이름 뒤 첫 말로 본다
  */
 function wrongDirection(text: string, basis: CalcResult[]): string {
-  const signOf = new Map<string, number>()
-  for (const kind of ['change', 'rate', 'margin-pp'] as const) {
-    for (const b of basis) if (b.kind === kind && !signOf.has(b.item)) signOf.set(b.item, Math.sign(b.value))
+  // 근거에 같은 항목의 기간이 여럿이면(연간 +, 전분기 −) 부호도 여럿이다. 그중 하나와 맞으면 통과
+  // ponytail: 어느 기간을 말하는지는 안 본다. "결제는 전분기보다 늘었다"도 연간 근거가 같이 있으면 통과한다. 기간 말(전분기·전년)과 근거 기간을 맞추면 막을 수 있다
+  const signOf = new Map<string, Set<number>>()
+  for (const b of basis) {
+    if (b.kind !== 'change' && b.kind !== 'rate' && b.kind !== 'margin-pp') continue
+    const s = signOf.get(b.item) ?? new Set<number>()
+    signOf.set(b.item, s.add(Math.sign(b.value)))
   }
   const names = [...signOf.keys()].sort((a, b) => b.length - a.length)
   const hits: { at: number; name: string }[] = []
@@ -66,7 +70,7 @@ function wrongDirection(text: string, basis: CalcResult[]): string {
     const down = seg.search(DOWN)
     if (up < 0 && down < 0) continue
     const said = down < 0 || (up >= 0 && up < down) ? 1 : -1
-    if (said !== signOf.get(h.name)) return `방향이 계산과 다름 (${h.name} ${said > 0 ? '증가' : '감소'}라고 씀)`
+    if (!signOf.get(h.name)!.has(said)) return `방향이 계산과 다름 (${h.name} ${said > 0 ? '증가' : '감소'}라고 씀)`
   }
   return ''
 }

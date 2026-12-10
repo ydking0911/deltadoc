@@ -21,6 +21,17 @@ describe('checkInterpretations', () => {
       '근거 ID 없음',
     ])
   })
+
+  it('같은 항목의 두 기간 방향이 다르면(연간 증가, 전분기 감소) 둘 다 맞는 말로 본다', () => {
+    const at = (id: string, value: number) => ({ id, kind: id.split(':')[0], item: '결제', period: id.split(':')[2], value, unit: '%', sources: [] }) as unknown as (typeof calc)[number]
+    const c = [at('rate:결제:2023→2024', 23.6), at('rate:결제:3Q24→4Q24', -4.1)]
+    const basis = c.map((x) => x.id)
+    const { options, dropped } = checkInterpretations('yoy:결제', [
+      { label: '결제는 연간으로 23.6% 늘었지만 4분기에는 전분기보다 4.1% 줄었습니다.', basis },
+    ], c)
+    expect(dropped).toEqual([])
+    expect(options).toHaveLength(1)
+  })
 })
 
 describe('checkPolish', () => {

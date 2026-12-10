@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, bulletLines, compareReports, figureLines, figureQuestions, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -179,15 +179,10 @@ describe('지난해 같은 분기 값이 없을 때 (카카오처럼 한 해 분
     expect(row).toBe('| 영업수익 | 1,919 | 1,953 | - | +2% |')
   })
 
-  it('한 줄 수치·글머리표는 자동으로 넣지 않고 묻는다. 남은 YoY는 지난 값이라 그대로 두기가 없고, 그대로 쓰면 검수에 걸린다', () => {
-    expect(figureLines(md, c, ps, periods)).toEqual([])
-    const [fig] = figureQuestions(md, c, ps, periods)
-    expect(fig).toMatchObject({ location: 'b1', draft: '영업수익 +7% YoY, +1.8% QoQ │ FY24 +4% YoY', stale: ['+7% YoY'] })
-    const bullet = bulletLines(md, c, ps, periods).ask.find((a) => a.location === 'b2:l0')!
-    expect(bullet.stale).toEqual(['+7%'])
-    // 초안 그대로 쓰면 "+7%"가 근거에 없다
-    const kept = { location: 'b1', before: fig!.before, after: fig!.draft, basis: fig!.basis, choiceIds: ['q'] }
-    expect(reviewNumbers([kept], c)).toEqual(['b1: 근거에 없는 숫자 "+7%"'])
-    expect(reviewNumbers([{ ...kept, after: '영업수익 +1.8% QoQ │ FY24 +4% YoY' }], c)).toEqual([])
+  it('한 줄 수치의 모르는 YoY는 지난 값이라 빼고, 설명 글머리표는 지운다', () => {
+    const [fig] = figureLines(md, c, ps, periods)
+    expect(fig).toMatchObject({ location: 'b1', after: '영업수익 +1.8% QoQ │ FY24 +4% YoY' })
+    expect(reviewNumbers([fig!], c)).toEqual([])
+    expect(bulletLines(md, c, ps, periods).cleared).toMatchObject([{ location: 'b2:l0', after: '' }])
   })
 })

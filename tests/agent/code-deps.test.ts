@@ -123,3 +123,59 @@ describe('codeDeps (LLM 없이)', () => {
     expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 신규 사업 준비로 외주 개발비가 늘었습니다. 신작 출시는 내년 상반기로 미뤄졌습니다.')
   })
 })
+
+describe('codeDeps LLM 자리 (가짜 LLM)', () => {
+  const basis = ['rate:영업이익:3Q→4Q']
+  const proposeInterpretations = async () => ({
+    'qoq:영업이익': [
+      { label: '영업이익은 38.2% 줄었습니다.', basis },
+      { label: '영업이익이 늘었습니다.', basis }, // 방향이 틀림
+      { label: '영업이익은 40% 줄었습니다.', basis }, // 근거에 없는 숫자
+    ],
+  })
+  /** 영업이익 카드만 A로 넣고, 해석은 AI 후보를 고른다. 해석 질문의 선택지를 모은다 */
+  const pickAi = (seen: ChoiceRequest[]) => (r: ChoiceRequest): ChoiceAnswer => {
+    seen.push(r)
+    const ai = r.kind === 'interpretation' && r.options.find((o) => o.ai)
+    if (ai) return { requestId: r.id, pick: ai.id }
+    return answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })(r)
+  }
+
+  it('해석 후보는 코드 검사를 통과한 것만 "AI 후보"로 붙고, 버린 것은 이유와 함께 남는다', async () => {
+    const seen: ChoiceRequest[] = []
+    const dropped: string[] = []
+    const { saved } = await run({}, q3, { proposeInterpretations, onDropped: (_, d) => dropped.push(...d.map((x) => x.reason)) }, pickAi(seen))
+    const q = seen.find((r) => r.kind === 'interpretation' && r.cardId === 'qoq:영업이익')
+    expect(q && 'options' in q && q.options.filter((o) => o.ai).map((o) => o.label)).toEqual(['영업이익은 38.2% 줄었습니다.'])
+    expect(dropped).toEqual([expect.stringContaining('방향'), expect.stringContaining('40%')])
+    expect(saved).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 영업이익은 38.2% 줄었습니다.')
+  })
+
+  it('다듬은 문단은 검사를 통과하면 쓰고, 고른 문장에 없는 숫자가 붙으면 이은 그대로 쓴다', async () => {
+    const polished = '영업이익은 전분기 대비 38.2% 감소한 23,300백만원으로, 38.2% 줄었습니다.'
+    const good = await run({}, q3, { proposeInterpretations, polish: async () => polished }, pickAi([]))
+    expect(good.saved).toContain(polished)
+    const dropped: string[] = []
+    const bad = await run({}, q3, { proposeInterpretations, polish: async () => `${polished} 인건비는 15% 늘었습니다.`, onDropped: (_, d) => dropped.push(...d.map((x) => x.reason)) }, pickAi([]))
+    expect(bad.saved).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 영업이익은 38.2% 줄었습니다.')
+    expect(dropped).toContain('고른 문장에 없는 숫자 "15%"')
+  })
+
+  it('항목 짝 후보는 두 이름이 원문에 있고 짝이 비어 있을 때만 받는다', async () => {
+    const asked: string[][] = []
+    const deps = codeDeps({
+      read: async () => ({ numbers: input, report: q3.replaceAll('영업수익', '매출') }),
+      aliases: [], // 이름 짝 없이: 매출은 코드로 못 맞춘다
+      thresholds,
+      ask: async (r) => ({ requestId: r.id, skip: true }),
+      patch: async () => '',
+      reread: async () => '',
+      proposePairs: async (numbers, report) => (asked.push(numbers, report), [{ numbers: '영업수익', report: '매출' }, { numbers: '영업비용', report: '매출' }, { numbers: '없는 항목', report: '매출' }, { numbers: '영업수익', report: '보고서에 없는 이름' }]),
+    })
+    const m = await deps.match(await deps.read())
+    expect(asked[1]).toEqual(['매출'])
+    expect(asked[0]).not.toContain('영업이익') // 이미 짝이 있는 항목은 넘기지 않는다
+    expect(m.pairs.filter((p) => p.how === 'llm')).toEqual([{ numbers: '영업수익', report: '매출', how: 'llm' }])
+  })
+
+})
