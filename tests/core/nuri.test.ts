@@ -7,7 +7,8 @@ import { calculate } from '../../src/core/calculate'
 import { numberNames } from '../../src/core/find-patterns'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
 import { readNumbers, type BreakdownRule } from '../../src/core/read-numbers'
-import { applyLines, blocks, bulletLines, figureLines, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, figureLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import type { Card } from '../../src/shared/choices'
 import { reviewNumbers } from '../../src/core/review'
 import { reportUnit, scaleInput } from '../../src/core/units'
 import { aliases } from '../config'
@@ -65,27 +66,33 @@ describe('누리 (IR 형식)', () => {
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
 
-  it('글머리표: 숫자만 있는 줄은 목표 보고서와 같게 바꾸고, 설명이 섞인 줄과 각주는 모두 사용자에게 묻는다', async () => {
+  it('글머리표: 숫자만 있는 줄은 목표 보고서와 같게 바꾸고, 설명이 섞인 줄과 각주는 지운다', async () => {
     const { calc, pairs, periods } = await setup()
-    const { auto, ask } = bulletLines(q3, calc, pairs, periods)
+    const { auto, cleared } = bulletLines(q3, calc, pairs, periods)
     expect(auto.map((l) => l.after)).toEqual([expected.find((b) => b.startsWith('- 영업이익 '))!.split('\n')[0]])
     expect(reviewNumbers(auto, calc)).toEqual([])
-    // 글머리표·각주 줄은 바꾸거나 묻는다. 빠지는 줄이 없다
+    // 글머리표·각주 줄은 바꾸거나 지운다. 빠지는 줄이 없다
     const lineCount = blocks(q3).filter((b) => /^(- |\d+\) )/.test(b)).reduce((n, b) => n + b.split('\n').length, 0)
-    expect(auto.length + ask.length).toBe(lineCount)
-    // 초안은 방향이 적힌 줄의 항목 바로 뒤 증감률만 바꾼다. 거래액 금액(조·억원으로 적힘)은 그대로 둔다
-    const commerce = ask.find((a) => a.before.startsWith('- (YoY) 온라인몰'))!
-    expect(commerce.draft).toBe('- (YoY) 온라인몰 +11%, 거래액 1조 3,300억원(+10%)으로 늘어난 영향. 광고 -2%, 내수 경기 둔화로 광고주 집행 축소')
-    expect(commerce.stale.length).toBeGreaterThan(0)
-    // 금액은 초안에서도 바꾸지 않는다 ("제외 시 영업이익 83억원"은 이번 영업이익이 아니다)
-    expect(ask.find((a) => a.before.includes('제외 시 영업이익 83억원(+54% YoY)'))!.draft).toContain('83억원(+54% YoY)')
+    expect(auto.length + cleared.length).toBe(lineCount)
+    expect(cleared.every((l) => l.after === '' && l.choiceIds.length === 0)).toBe(true)
+    expect(cleared.map((l) => l.before)).toContain('- (YoY) 온라인몰 +10%, 거래액 1조 3,300억원(+10%)으로 늘어난 영향. 광고 -4%, 내수 경기 둔화로 광고주 집행 축소')
   })
 
-  it('표·한 줄 수치·글머리표를 고치고 설명 줄을 사용자가 다루면 지난 값이 남지 않는다', async () => {
+  it('제목·한 줄 수치가 없는 항목(온라인몰)의 카드 글은 그 항목을 말하던 글머리표 자리에 들어가 지운 줄을 대신한다', async () => {
+    const { calc, pairs, periods } = await setup()
+    const card = { id: 'qoq:온라인몰' } as Card
+    const l = paragraphLine(q3, { card, wording: { written: '온라인몰은 늘었습니다.' }, interpretation: null, cause: null, outlook: null }, ['q1'], pairs)
+    const at = Number(/^b(\d+)\+온라인몰$/.exec(l.location)![1])
+    expect(blocks(q3)[at]).toMatch(/^- \(YoY\) 온라인몰/)
+    const out = blocks(applyLines(q3, [...bulletLines(q3, calc, pairs, periods).cleared, l]))
+    expect(out.some((b) => b.includes('가을 기획전'))).toBe(false)
+    expect(out[out.indexOf('온라인몰은 늘었습니다.') - 1]).toMatch(/^4Q24|^3Q24/) // 부문 한 줄 수치 바로 뒤
+  })
+
+  it('표·한 줄 수치·글머리표를 고치고 설명 줄을 지우면 지난 값이 남지 않는다', async () => {
     const { calc, pairs, periods, lines } = await setup()
-    const { auto, ask } = bulletLines(q3, calc, pairs, periods)
-    const answered = ask.map((a) => ({ location: a.location, before: a.before, after: '', basis: [], choiceIds: ['q'] }))
-    const all = [...lines, ...figureLines(q3, calc, pairs, periods), ...auto, ...answered]
+    const { auto, cleared } = bulletLines(q3, calc, pairs, periods)
+    const all = [...lines, ...figureLines(q3, calc, pairs, periods), ...auto, ...cleared]
     const left = new Set(staleValues(q3, all, calc, periods.at(-2)!, periods).map((p) => blocks(q3)[Number(p.match(/^b(\d+)/)![1])]!.slice(0, 6)))
     expect([...left]).toEqual([])
     expect(lines.find((l) => l.before === '3분기 증감 분석')?.after).toBe('4분기 증감 분석')

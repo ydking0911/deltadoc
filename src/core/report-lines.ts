@@ -2,7 +2,7 @@
 // 위치: b{n} 은 빈 줄로 나눈 n번째 블록(제목·문단), b{n}:r{행}:c{열} 은 표 칸, b{n}:l{k} 는 글머리표 블록의 k번째 줄(빈 글이면 지움),
 // b{n}+ 는 n번째 블록 뒤에 새 문단.
 // 8단계는 applyLines 로 고친 마크다운을 형식 어댑터(HWPX는 kordoc patch)에 넘긴다.
-import type { ChangeLine, OldLine } from '../shared/changes'
+import type { ChangeLine } from '../shared/changes'
 import type { Picked, Selection } from '../shared/choices'
 import type { CalcResult } from './calculate.ts'
 import { numbersIn } from './check-numbers.ts'
@@ -164,20 +164,11 @@ export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   return figures(markdown, calc, pairs, periods).auto
 }
 
-/**
- * 한 줄 수치 중 YoY를 모르는 줄(수치 파일에 지난해 같은 분기 값이 없다). 남은 YoY 숫자는 지난 값이라 사용자가 지우거나 고쳐 쓴다.
- * 초안은 바꿀 수 있는 숫자(QoQ, FY)를 바꾼 글이다
- */
-export function figureQuestions(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): (Omit<OldLine, 'basis'> & { basis: string[] })[] {
-  return figures(markdown, calc, pairs, periods).ask
-}
-
 function figures(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]) {
   const value = (id: string) => calc.find((c) => c.id === id)
   const out: ChangeLine[] = []
-  const ask: (Omit<OldLine, 'basis'> & { basis: string[] })[] = []
   const [prev, latest] = [periods.at(-2), periods.at(-1)]
-  if (!prev || !latest) return { auto: out, ask }
+  if (!prev || !latest) return { auto: out }
   const yoy = yoyOf(periods)
   const years = annual(calc, latest)
   const bs = blocks(markdown)
@@ -210,10 +201,12 @@ function figures(markdown: string, calc: CalcResult[], pairs: ItemPair[], period
     const [a, z] = [period(prev)!, period(latest)!]
     after = after.replace(/\b([1-4])Q(\d{2})\b/g, (m) => (m === prev ? latest : m))
     if (a.q && z.q) after = after.replaceAll(`${a.q}분기`, `${z.q}분기`)
-    if (unknown.length) ask.push({ location: `b${bi}`, before: b, draft: after, stale: unknown, basis })
-    else if (after !== b) out.push(line(`b${bi}`, b, after, basis))
+    // 지난해 같은 분기 값이 없어 못 바꾼 YoY는 지난 값이다. 묻지 않고 뺀다 ("+7% YoY, +1.8% QoQ" → "+1.8% QoQ")
+    for (const u of unknown) after = after.replace(new RegExp(`${escape(u)}(,\\s*)?`), '')
+    after = after.replace(/,\s*(│|$)/, ' $1').trimEnd()
+    if (after !== b) out.push(line(`b${bi}`, b, after, basis))
   })
-  return { auto: out, ask }
+  return { auto: out }
 }
 
 /** YoY가 보는 기간: 분기 자료는 지난해 같은 분기("4Q24" → "4Q23"), 연간 자료는 바로 앞 해. 연도 없는 분기("4Q")면 없다 */
@@ -267,14 +260,14 @@ const MONEY = '조원|십억원|억원|백만원|천원|원'
 /**
  * 글머리표·각주 줄.
  * auto: 항목 이름과 숫자만 있는 줄("- 영업이익 48억원, 영업이익률 2.7%(-0.6%pt YoY, -0.9%pt QoQ)")은 숫자만 바꿔 선택 없이 넣는다.
- * ask: 설명이 섞인 줄은 지난 분기 원인이라 코드가 고치지 않고 사용자에게 묻는다. 초안은 방향이 적힌 줄("(YoY) 구독 +17%, …")의
- * 항목 바로 뒤 증감률만 바꾼 것이다. 금액은 바꾸지 않는다("제외 시 영업이익 83억원"을 이번 영업이익으로 바꾸면 뜻이 틀린다).
+ * cleared: 설명이 섞인 줄·각주는 지난 분기 이야기라 지운다. 이번 분기 설명은 카드에서 고른 글이 그 자리에 들어간다(paragraphLine).
+ * 숫자를 바꿔 남기지 않는다("제외 시 영업이익 83억원"을 이번 영업이익으로 바꾸면 뜻이 틀린다)
  */
-export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): { auto: ChangeLine[]; ask: (Omit<OldLine, 'basis'> & { basis: string[] })[] } {
+export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): { auto: ChangeLine[]; cleared: ChangeLine[] } {
   const auto: ChangeLine[] = []
-  const ask: (Omit<OldLine, 'basis'> & { basis: string[] })[] = []
+  const cleared: ChangeLine[] = []
   const [prev, latest] = [periods.at(-2), periods.at(-1)]
-  if (!prev || !latest || !pairs.length) return { auto, ask }
+  if (!prev || !latest || !pairs.length) return { auto, cleared }
   const yoy = yoyOf(periods)
   const value = (id: string) => calc.find((c) => c.id === id)
   const NAME = pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|')
@@ -338,11 +331,10 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
         if (full.after !== before) auto.push(line(location, before, full.after, full.basis))
         return
       }
-      const draft = refresh(before, false)
-      ask.push({ location, before, draft: draft.after, stale: [...new Set([...staleIn(before), ...draft.unknown, ...full.unknown])], basis: draft.basis })
+      cleared.push(line(location, before, '', []))
     })
   })
-  return { auto, ask }
+  return { auto, cleared }
 }
 
 /** 지난 보고서에서 항목 이름으로 시작하는 문단의 항목(수치 파일 이름). findPatterns 의 mentioned 로 넘긴다 */
@@ -375,6 +367,10 @@ export function paragraphLine(markdown: string, selection: Selection, choiceIds:
   }
   const fig = bs.findIndex((_, i) => names.includes(figureItem(bs, i, pairs)?.report ?? ''))
   if (fig >= 0) return line(`b${fig}+${report}`, '', after, basis, choiceIds)
+  // 그 항목을 말하던 지난 분기 설명 줄(글머리표) 뒤. 설명 줄은 지워지므로(bulletLines) 새 글이 그 자리를 대신한다
+  const longer = pairs.map((p) => p.report).filter((n) => n !== report && n.includes(report))
+  const said = bs.findIndex((b) => isLineBlock(b) && longer.reduce((t, n) => t.replaceAll(n, ''), b).includes(report))
+  if (said >= 0) return line(`b${said}+${report}`, '', after, basis, choiceIds)
   const topics = pairs.map((p) => p.report)
   const last = bs.findLastIndex((b) => topics.some((t) => startsWithTopic(b, t)))
   // 새 문단 위치에 항목 이름을 붙인다. 같은 항목(급변·이익률)은 한 문단으로 합치고, 다른 항목은 따로 넣는다

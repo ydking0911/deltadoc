@@ -33,11 +33,6 @@ export type ChoiceRequest =
   | { id: string; kind: Question; cardId: string; options: Option[] }
   /** problems: 이 줄들의 검수 결과(근거에 없는 숫자, 남은 지난 값). 있으면 반영할 수 없고 다시 고른다 */
   | { id: string; kind: 'apply'; cardId: string; lines: ChangeLine[]; problems: string[] }
-  /**
-   * 지난 분기 글 한 줄(글머리표·각주의 설명). options는 keep(그대로 두기, stale이 없을 때만)·delete(지우기), write는 고쳐 쓴 줄.
-   * draft는 입력칸에 미리 넣어 둘 초안, stale은 남은 지난 값, problems는 고쳐 쓴 줄의 검수 결과(있으면 다시 쓴다)
-   */
-  | { id: string; kind: 'line'; location: string; before: string; draft: string; stale: string[]; options: Option[]; problems: string[] }
 
 /** pick: 선택지 ID. include·apply는 'yes' | 'no'. write: 직접 쓴 글. skip: 비워 두기 */
 export type ChoiceAnswer =
