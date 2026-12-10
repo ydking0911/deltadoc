@@ -16,12 +16,18 @@
       "ES2023",
       "DOM"
     ],
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "paths": {
+      "@bridge": [
+        "./src/renderer/bridge/ipc.ts"
+      ]
+    }
   },
   "include": [
     "src",
     "tests",
     "preview",
-    "demo"
+    "demo",
+    "electron.vite.config.ts"
   ]
 }

@@ -6,7 +6,7 @@ import { checkSources, numberParagraphs, type SourceCandidate } from '../core/fi
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, type ItemPair } from '../core/match-items.ts'
-import { applyLines, blocks, compareReports, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
+import { applyLines, blocks, compareReports, figureLines, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { wordings } from '../core/wordings.ts'
@@ -87,7 +87,8 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       )
     },
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
-    tableLines: (c) => tableLines(c.report, c.calc, c.pairs, c.periods),
+    // 표 숫자와 한 줄 수치는 사용자 선택 없이 들어간다 (틀은 지난 보고서 그대로, 숫자만 계산 결과)
+    tableLines: (c) => [...tableLines(c.report, c.calc, c.pairs, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods)],
     compose: async (selection, ids) => [paragraphLine(report, selection, ids, calc!.pairs)],
     review: (lines) => [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)],
     patch: (lines) => i.patch(applyLines(report, lines)),
