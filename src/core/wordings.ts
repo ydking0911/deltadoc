@@ -19,6 +19,10 @@ export function wordings(card: Card, calc: CalcResult[], period: Period = '분�
   const topic = `${label}${josa(label, '은', '는')}`
   const A = (text: string, ids: CalcResult[]): Option => ({ id: `${card.id}/A`, label: text, basis: ids.map((c) => c.id) })
   const B = (text: string, ids: CalcResult[]): Option => ({ id: `${card.id}/B`, label: text, basis: ids.map((c) => c.id) })
+  // 이익 항목의 음수는 보고서처럼 "395,207백만원 적자"로 쓴다 (검수는 부호 없는 숫자를 절댓값으로 대조한다). 다른 항목은 부호를 그대로 둔다
+  const profit = /이익|손익/.test(item)
+  const amountOf = (c: CalcResult) => (profit && c.value < 0 ? `${num(-c.value)}${c.unit} 적자` : `${num(c.value)}${c.unit}`)
+  const ro = (word: string) => josa(word, '으로', '로')
 
   switch (pattern) {
     case 'qoq':
@@ -29,18 +33,18 @@ export function wordings(card: Card, calc: CalcResult[], period: Period = '분�
       const after = values.find((v) => r && v.period === r.period.split('→')[1])
       const before = values.find((v) => r && v.period === r.period.split('→')[0])
       if (!r || !after || !before) return []
-      const amount = `${num(after.value)}${after.unit}`
+      const amount = amountOf(after)
       if (pattern === 'flat') {
         return [
-          A(`${topic} ${amount}${josa(after.unit, '으로', '로')} ${prev}와 비슷한 수준입니다.`, [after]),
+          A(`${topic} ${amount}${ro(amount)} ${prev}와 비슷한 수준입니다.`, [after]),
           B(`${topic} ${prev}와 비슷한 수준입니다.`, []),
         ]
       }
-      const pct = `${Math.abs(r.value).toFixed(1)}%`
+      const pct = `${pct1(Math.abs(r.value))}%`
       if (before.value < 0 && after.value < 0) {
         const shrink = r.value > 0
         return [
-          A(`${topic} ${prev} 대비 적자 폭이 ${pct} ${shrink ? '줄어든' : '늘어난'} ${amount}입니다.`, [r, after]),
+          A(`${topic} ${prev} 대비 적자 폭이 ${pct} ${shrink ? '줄어' : '늘어'} ${amount}입니다.`, [r, after]),
           B(`${topic} ${prev}보다 적자 폭이 ${shrink ? '줄었' : '늘었'}습니다.`, []),
         ]
       }
@@ -56,7 +60,7 @@ export function wordings(card: Card, calc: CalcResult[], period: Period = '분�
       if (!after) return []
       const to = after.value < 0 ? '적자' : '흑자'
       return [
-        A(`${topic} ${num(after.value)}${after.unit}${josa(after.unit, '으로', '로')} ${to} 전환했습니다.`, [after]),
+        A(`${topic} ${num(Math.abs(after.value))}${after.unit} ${to}로 전환했습니다.`, [after]),
         B(`${topic} ${to}로 전환했습니다.`, []),
       ]
     }
@@ -67,7 +71,7 @@ export function wordings(card: Card, calc: CalcResult[], period: Period = '분�
       const n = `${Math.abs(s.value)}${s.unit} 연속`
       const dir = s.value > 0 ? '증가' : '감소'
       return [
-        A(`${topic} ${n} ${dir}해 ${num(last.value)}${last.unit}입니다.`, [s, last]),
+        A(`${topic} ${n} ${dir}해 ${amountOf(last)}입니다.`, [s, last]),
         B(`${topic} ${n} ${dir}했습니다.`, [s]),
       ]
     }
@@ -86,6 +90,9 @@ export function wordings(card: Card, calc: CalcResult[], period: Period = '분�
   }
   return []
 }
+
+/** 소수 한 자리, 천 단위 쉼표 (1,176.4) */
+const pct1 = (v: number) => v.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 /** 받침이 있으면 a(은, 으로), 없으면 b(는, 로). ㄹ 받침 뒤 '으로'는 '로'. 한글이 아니면(%, 숫자) b */
 export function josa(word: string, a: string, b: string): string {
