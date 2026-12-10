@@ -1,0 +1,14 @@
+{
+  "note": "원인·전망 후보 응답 모양의 예시. 실제 LLM 응답이 아니라 손으로 만든 것이다 (데모와 테스트용). 메모가 memo 와 같을 때만 재생한다.",
+  "memo": "외주 개발비가 신규 사업 준비로 늘었다\n신작 출시가 내년 상반기로 밀렸다",
+  "candidates": {
+    "qoq:영업이익": [
+      { "kind": "cause", "label": "신규 사업 준비로 외주 개발비가 늘었습니다.", "paragraphs": ["memo:p1"] },
+      { "kind": "cause", "label": "인건비가 15% 늘었습니다.", "paragraphs": ["memo:p9"] },
+      { "kind": "outlook", "label": "신작 출시는 내년 상반기로 미뤄졌습니다.", "paragraphs": ["memo:p2"] }
+    ],
+    "margin:영업이익": [
+      { "kind": "cause", "label": "신규 사업 준비로 외주 개발비가 늘었습니다.", "paragraphs": ["memo:p1"] }
+    ]
+  }
+}

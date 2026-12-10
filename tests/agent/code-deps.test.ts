@@ -22,16 +22,19 @@ const answers = (pick: Record<string, 'A' | 'B'>) => (r: ChoiceRequest): ChoiceA
   return { requestId: r.id, skip: true }
 }
 
-async function run(pick: Record<string, 'A' | 'B'>, report = q3) {
+const sources = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../fixtures/llm/sources-hanbit.json'), 'utf8'))
+
+async function run(pick: Record<string, 'A' | 'B'>, report = q3, extra: Partial<Parameters<typeof codeDeps>[0]> = {}, answer = answers(pick)) {
   let saved = ''
   const events: AgentEvent[] = []
   const deps = codeDeps({
-    read: async () => ({ numbers: input, report }),
+    read: async () => ({ numbers: input, report, memo: sources.memo }),
     aliases,
     thresholds,
-    ask: async (r) => answers(pick)(r),
+    ask: async (r) => answer(r),
     patch: async (md) => ((saved = md), 'out.hwpx'),
     reread: async () => saved,
+    ...extra,
   })
   const output = await runReport(deps, (e) => events.push(e))
   return { output, saved, events }
@@ -71,5 +74,28 @@ describe('codeDeps (LLM 없이)', () => {
     expect(output).toBe('out.hwpx')
     expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 233억원입니다.')
     expect(saved).toContain('| 영업비용 | 4,824 | 5,062 | +4.9% |')
+  })
+
+  it('원인·전망 후보(저장해 둔 응답)는 출처 검사를 거쳐 나오고, 고르면 출처 문장과 함께 들어간다', async () => {
+    const dropped: string[] = []
+    const asked: string[] = []
+    const pickCause = (r: ChoiceRequest): ChoiceAnswer => {
+      if ((r.kind === 'cause' || r.kind === 'outlook') && r.options.length) {
+        asked.push(...r.options.map((o) => `${r.kind} ${o.label} ← ${o.sources!.map((s) => `${s.file}:${s.at} ${s.text}`).join()}`))
+        return { requestId: r.id, pick: r.options[0]!.id }
+      }
+      return answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })(r)
+    }
+    const { output, saved } = await run({}, q3, {
+      proposeSources: async () => sources.candidates,
+      onDropped: (id, d) => dropped.push(...d.map((x) => `${id} ${x.reason}`)),
+    }, pickCause)
+    expect(output).toBe('out.hwpx')
+    expect(asked).toEqual([
+      'cause 신규 사업 준비로 외주 개발비가 늘었습니다. ← memo:p1 외주 개발비가 신규 사업 준비로 늘었다',
+      'outlook 신작 출시는 내년 상반기로 미뤄졌습니다. ← memo:p2 신작 출시가 내년 상반기로 밀렸다',
+    ])
+    expect(dropped).toEqual(['qoq:영업이익 없는 문단 번호 (memo:p9)'])
+    expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 신규 사업 준비로 외주 개발비가 늘었습니다. 신작 출시는 내년 상반기로 미뤄졌습니다.')
   })
 })
