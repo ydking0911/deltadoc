@@ -75,6 +75,17 @@ describe('codeDeps (LLM 없이)', () => {
     expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 외주 개발비가 늘었습니다.')
   })
 
+  it('저장한 파일에서 고르지 않은 곳이 바뀌었으면 결과 확인에서 멈춘다', async () => {
+    // 문서 고치기가 잘못돼 제목을 건드린 경우. 고친 글은 모두 들어 있어도 잡아야 한다
+    let written = ''
+    const { output, events } = await run({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' }, q3, {
+      patch: async (md) => ((written = md), 'out.hwpx'),
+      reread: async () => written.replace('2. 주요 내용', '2. 요약'),
+    })
+    expect(output).toBeNull()
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'VERIFY_FAILED', detail: '5번째 블록: 기대 "## 2. 주요 내용" / 결과 "## 2. 요약"' } })
+  })
+
   it('억원 보고서면 억원으로 쓴다', async () => {
     const eok = q3
       .replace('(단위: 백만원, 합성 데이터)', '(단위: 억원, 합성 데이터)')

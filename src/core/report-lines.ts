@@ -162,6 +162,39 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
 }
 
 /**
+ * 9단계 결과 확인: 저장한 파일을 다시 읽은 것(got)이 기대한 결과(expected = applyLines)와 블록·표 칸까지 같은지 본다.
+ * 고친 곳이 다른 칸에 들어가거나, 고르지 않은 곳이 바뀌어도 잡는다. 띄어쓰기 수와 표 구분 줄 모양(|---| 와 | --- |)은 보지 않는다
+ */
+export function compareReports(expected: string, got: string): string[] {
+  const norm = (b: string) =>
+    b.startsWith('|')
+      ? b.split('\n').filter((r) => !/^\|[\s:|-]+\|$/.test(r.trim())).map((r) => cells(r).map(squash))
+      : squash(b)
+  const [e, g] = [blocks(expected), blocks(got)]
+  const problems: string[] = []
+  for (let i = 0; i < Math.max(e.length, g.length); i++) {
+    const [a, b] = [e[i], g[i]]
+    if (a === undefined || b === undefined) {
+      problems.push(a === undefined ? `${i + 1}번째 블록: 기대하지 않은 글 "${b}"` : `${i + 1}번째 블록: 결과 파일에 없다 "${a}"`)
+      continue
+    }
+    const [na, nb] = [norm(a), norm(b)]
+    if (typeof na === 'string' || typeof nb === 'string') {
+      if (na !== nb) problems.push(`${i + 1}번째 블록: 기대 "${squash(a)}" / 결과 "${squash(b)}"`)
+      continue
+    }
+    for (let r = 0; r < Math.max(na.length, nb.length); r++) {
+      for (let c = 0; c < Math.max(na[r]?.length ?? 0, nb[r]?.length ?? 0); c++) {
+        if (na[r]?.[c] !== nb[r]?.[c]) problems.push(`${i + 1}번째 블록 표 ${r + 1}행 ${c + 1}열: 기대 "${na[r]?.[c] ?? ''}" / 결과 "${nb[r]?.[c] ?? ''}"`)
+      }
+    }
+  }
+  return problems
+}
+
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+/**
  * 고치지 않은 문단·표 칸에 지난 기간(last)의 값이나 증감률이 남아 있는지 본다 (기획서 7절 "지난 분기 값이 같은 자리에 남으면 실패").
  * 숫자 대조는 수정 줄 안만 보므로, 수정 줄이 없는 자리는 여기서 본다.
  */

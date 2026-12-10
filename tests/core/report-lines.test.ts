@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, compareReports, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -115,5 +115,25 @@ describe('report-lines', () => {
     const c = calculate(flip)
     const cellOf = (ls: ReturnType<typeof tableLines>) => ls.find((l) => l.location === 'b2:r4:c3')
     expect(cellOf(tableLines(q3, c, pairs, periods))).toMatchObject({ before: '-1.8%', after: '적자전환', basis: ['value:영업이익:3Q', 'value:영업이익:4Q'] })
+  })
+})
+
+describe('compareReports (9단계 결과 확인)', () => {
+  const md = '# 제목\n\n| 항목 | 3분기 |\n|---|---|\n| 영업이익 | 23,300 |\n\n영업이익은 23,300백만원입니다.\n'
+
+  it('띄어쓰기 수와 표 구분 줄 모양이 달라도 같다고 본다', () => {
+    const got = '# 제목\n\n| 항목 |  3분기 |\n| --- | --- |\n| 영업이익 | 23,300 |\n\n영업이익은  23,300백만원입니다.\n'
+    expect(compareReports(md, got)).toEqual([])
+  })
+
+  it('다른 칸에 들어간 숫자, 바뀐 문단, 빠진 블록을 잡는다', () => {
+    const got = '# 제목\n\n| 항목 | 3분기 |\n|---|---|\n| 23,300 | 영업이익 |\n\n영업이익은 23,000백만원입니다.\n'
+    expect(compareReports(md, got)).toEqual([
+      '2번째 블록 표 2행 1열: 기대 "영업이익" / 결과 "23,300"',
+      '2번째 블록 표 2행 2열: 기대 "23,300" / 결과 "영업이익"',
+      '3번째 블록: 기대 "영업이익은 23,300백만원입니다." / 결과 "영업이익은 23,000백만원입니다."',
+    ])
+    expect(compareReports(md, '# 제목\n')).toHaveLength(2)
+    expect(compareReports(md, `${md}\n덧붙은 문단\n`)).toEqual(['4번째 블록: 기대하지 않은 글 "덧붙은 문단"'])
   })
 })
