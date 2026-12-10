@@ -8,11 +8,11 @@ import { missingBasis, unmatchedNumbers } from '../src/core/check-numbers.ts'
 import { findPatterns } from '../src/core/find-patterns.ts'
 import { interpret } from '../src/core/interpret.ts'
 import type { SourceRef } from '../src/shared/sources.ts'
-import { kakao, kia } from './real-data.ts'
+import { kakao, kia, thresholds } from './real-data.ts'
 
 const which = process.argv[2] ?? 'kakao'
 const { file, sheet, input } = which === 'kia' ? await kia() : await kakao()
-const cards = findPatterns(input)
+const cards = findPatterns(input, thresholds)
 const options = interpret(cards, input)
 
 // 원본 위치 확인: 시트 이름이 맞고, 그 셀이 있고, 글자가 같아야 한다
