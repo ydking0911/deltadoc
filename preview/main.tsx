@@ -126,7 +126,7 @@ function ReportView({ report, chosen, onPick }: { report: Report; chosen: Record
       <div style={{ fontSize: 12, color: COLORS.ink2 }}>보고서 미리보기 · {report.name} · 바뀐 곳 {lines.length}개 (초록, 누르면 근거 셀 강조){stale.length ? ` · 지난 값이 남은 곳 ${stale.length}개 (주황)` : ''}</div>
       {blocks(report.markdown).map((b, bi) => {
         const loc = `b${bi}`
-        const inserted = at.get(`${loc}+`)
+        const inserted = [...at.values()].filter((l) => l.location.startsWith(`${loc}+`))
         const body = b.startsWith('|') ? (
           <table style={{ borderCollapse: 'collapse', margin: '8px 0', fontVariantNumeric: 'tabular-nums' }}>
             <tbody>
@@ -148,7 +148,7 @@ function ReportView({ report, chosen, onPick }: { report: Report; chosen: Record
         return (
           <div key={bi}>
             {body}
-            {inserted && <p onClick={click(`${loc}+`)} style={{ margin: '8px 0', ...mark(`${loc}+`) }}>{inserted.after}</p>}
+            {inserted.map((l) => <p key={l.location} onClick={click(l.location)} style={{ margin: '8px 0', ...mark(l.location) }}>{l.after}</p>)}
           </div>
         )
       })}

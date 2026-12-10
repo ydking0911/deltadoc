@@ -353,7 +353,7 @@ function ReportView({ markdown, memo, lines, pending, checked, calc, focus, onFo
     <div style={{ padding: '8px 18px 24px', fontSize: 14, lineHeight: 1.7 }}>
       {blocks(markdown).map((b, bi) => {
         const loc = `b${bi}`
-        const ins = at.get(`${loc}+`)
+        const ins = lines.filter((l) => l.location.startsWith(`${loc}+`)) // 이 블록 뒤에 넣는 새 문단 (항목마다 하나)
         const para = `lastReport:p${bi + 1}`
         const hit = focused.has(para) ? { outline: '2px solid #f2a600', background: '#fff3b0' } : {}
         return (
@@ -382,12 +382,12 @@ function ReportView({ markdown, memo, lines, pending, checked, calc, focus, onFo
                 {mark(loc)}
               </p>
             )}
-            {ins && (
-              <p data-cursor={`report:${loc}+`} style={{ margin: '6px 0', borderRadius: 4, ...style(`${loc}+`) }}>
-                {ins.after}
-                {mark(`${loc}+`)}
+            {ins.map((l) => (
+              <p key={l.location} data-cursor={`report:${l.location}`} style={{ margin: '6px 0', borderRadius: 4, ...style(l.location) }}>
+                {l.after}
+                {mark(l.location)}
               </p>
-            )}
+            ))}
           </div>
         )
       })}
