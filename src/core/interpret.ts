@@ -5,6 +5,7 @@ import type { ChartPoint, ChartSpec } from '../shared/charts'
 import type { Card, Option } from '../shared/choices'
 import { chooseChart } from './choose-chart.ts'
 import { calcId, rate, splitCardId, type ItemSeries, type PatternInput } from './find-patterns.ts'
+import { num } from './units.ts'
 
 export const MAX_CODE_INTERPRETATIONS = 2 // 기획서 14절: 패턴마다 코드 해석 2개까지
 export const SUM_TOLERANCE = 0.005 // 하위 항목 변화의 합과 합계 변화의 차이. 합계 값의 0.5%까지는 반올림으로 본다
@@ -151,5 +152,5 @@ function season(s: ItemSeries) {
   return { kind: 'season', label, sources: [q[i - 1]!, q[i]!, ly[i - 1]!, ly[i]!].flatMap((p) => p.sources), chart, basis }
 }
 
-const signedNum = (v: number) => `${v > 0 ? '+' : ''}${v.toLocaleString('ko-KR')}`
+const signedNum = (v: number) => `${v > 0 ? '+' : ''}${num(v)}`
 const signedPct = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`

@@ -38,6 +38,8 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const next = at.map((k) => (k >= 0 ? periods[k + 1] : undefined))
     const shifted = next.flatMap((p, c) => (p ? [c] : []))
     const [ca, cb] = shifted.slice(-2)
+    // 음수를 괄호로 쓰는 표(실제 IR의 "(1,917)")면 따라 쓴다
+    const paren = rows.some((r) => r.some((x) => /^\([\d,.]+\)$/.test(x)))
 
     head.forEach((h, c) => {
       if (!next[c]) return
@@ -57,7 +59,7 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
               ? `rate:${pair.numbers}:${next[ca]}→${next[cb]}`
               : undefined
         const v = id && value(id)
-        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, v.unit === '%'), [v.id]))
+        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, v.unit === '%', paren), [v.id]))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
           const [b0, b1] = [ca, cb].map((k) => value(`value:${pair.numbers}:${next[k!]}`))
@@ -192,10 +194,11 @@ const round = (v: number, d: number) => Number(v.toFixed(d))
 const startsWithTopic = (b: string, name: string) => !b.startsWith('#') && !isTable(b) && new RegExp(`^${escape(name)}(은|는|이|가|도|의|\\s)`).test(b)
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 지난 칸의 모양(소수 자리, +부호, %)을 따라 쓴다. ponytail: 음수는 '-'로만 쓴다. △·괄호 표기 보고서가 나오면 지난 칸에서 따라 쓴다 */
-function format(v: number, old: string, pct: boolean): string {
+/** 지난 칸의 모양(소수 자리, +부호, %)과 표의 음수 표기(괄호)를 따라 쓴다. ponytail: △ 표기는 아직 모른다 */
+function format(v: number, old: string, pct: boolean, paren = false): string {
   const d = old.match(/\.(\d+)/)?.[1]?.length ?? 0
   const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d })
+  if (v < 0 && paren && !pct) return `(${s})`
   const sign = v < 0 ? '-' : /^[+\-−]/.test(old) && v > 0 ? '+' : ''
   return `${sign}${s}${pct ? '%' : ''}`
 }

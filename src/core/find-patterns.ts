@@ -4,6 +4,7 @@
 import type { ChartPoint } from '../shared/charts'
 import type { Card } from '../shared/choices'
 import { chooseChart, type ChartInput } from './choose-chart.ts'
+import { num } from './units.ts'
 
 export interface Thresholds {
   jumpPct: number // 급변: 증감률 절댓값이 이 값 이상
@@ -172,7 +173,6 @@ const found = (score: number, id: string, title: string, evidence: string[], inp
 /** 이익 항목이 두 번 다 적자면 +/- 대신 적자 축소·확대로 적는다. "+91%"는 이익이 는 것처럼 읽힌다 */
 const change = (s: ItemSeries, b: ChartPoint, a: ChartPoint, r: number) =>
   s.profit && b.value < 0 && a.value < 0 ? `적자 ${r > 0 ? '축소' : '확대'} ${Math.abs(r).toFixed(1)}%` : `${signed(r)}%`
-const num = (v: number) => v.toLocaleString('ko-KR')
 const signed = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`
 const formula = (b: ChartPoint, a: ChartPoint, r: number) =>
   `(${a.label} ${num(a.value)} − ${b.label} ${num(b.value)}) ÷ ${num(Math.abs(b.value))} = ${signed(r)}%`
