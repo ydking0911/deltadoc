@@ -14,6 +14,7 @@ interface Preview {
   sheet: Sheet
   cards: { id: string; title: string; evidence: string[]; chart: ChartSpec }[]
   options: Record<string, Option[]>
+  words: Record<string, Option[]>
 }
 
 function App() {
@@ -43,14 +44,14 @@ function App() {
       </section>
       <section style={{ overflow: 'auto', padding: 16, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, alignContent: 'start' }}>
         {data.cards.map((c) => (
-          <Card key={c.id} id={c.id} title={c.title} evidence={c.evidence} chart={c.chart} options={data.options[c.id] ?? []} active={picked?.card === c.id} onPick={setPicked} />
+          <Card key={c.id} id={c.id} title={c.title} evidence={c.evidence} chart={c.chart} options={data.options[c.id] ?? []} words={data.words[c.id] ?? []} active={picked?.card === c.id} onPick={setPicked} />
         ))}
       </section>
     </div>
   )
 }
 
-function Card({ id, title, evidence, chart, options, active, onPick }: { id: string; title: string; evidence: string[]; chart: ChartSpec; options: Option[]; active: boolean; onPick: (p: { card: string; sources: SourceRef[] }) => void }) {
+function Card({ id, title, evidence, chart, options, words, active, onPick }: { id: string; title: string; evidence: string[]; chart: ChartSpec; options: Option[]; words: Option[]; active: boolean; onPick: (p: { card: string; sources: SourceRef[] }) => void }) {
   const pick = useCallback((sources: SourceRef[]) => onPick({ card: id, sources }), [id, onPick])
   return (
     <article style={{ background: '#fff', borderRadius: 8, padding: '12px 12px 4px', boxShadow: `0 0 0 1px ${active ? '#257de0' : 'rgba(11,11,11,0.10)'}` }}>
@@ -62,6 +63,17 @@ function Card({ id, title, evidence, chart, options, active, onPick }: { id: str
         <div key={e} style={{ fontSize: 11, color: COLORS.ink2, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{e}</div>
       ))}
       <ChartView spec={chart} height={chart.kind === 'bar-line' ? 260 : chart.kind === 'stacked-100' ? 120 : 200} onPick={pick} />
+      {words.length > 0 && (
+        <div style={{ borderTop: `1px solid ${COLORS.grid}`, padding: '8px 0', fontSize: 13, lineHeight: 1.6 }}>
+          <div style={{ fontSize: 11, color: COLORS.ink2 }}>어떻게 쓸까 (코드 템플릿)</div>
+          {words.map((w) => (
+            <div key={w.id}>
+              <span style={{ color: COLORS.ink2, marginRight: 6 }}>{w.id.endsWith('/A') ? 'A' : 'B'}</span>
+              {w.label}
+            </div>
+          ))}
+        </div>
+      )}
       {options.length > 0 && (
         <div style={{ borderTop: `1px solid ${COLORS.grid}`, padding: '8px 0' }}>
           <div style={{ fontSize: 11, color: COLORS.ink2 }}>해석 후보 (코드 계산) · 문장을 누르면 근거 셀 전체가 강조됩니다</div>

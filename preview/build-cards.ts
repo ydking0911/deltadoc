@@ -7,6 +7,8 @@ import { calculate } from '../src/core/calculate.ts'
 import { missingBasis, unmatchedNumbers } from '../src/core/check-numbers.ts'
 import { findPatterns } from '../src/core/find-patterns.ts'
 import { interpret } from '../src/core/interpret.ts'
+import { reviewNumbers } from '../src/core/review.ts'
+import { wordings } from '../src/core/wordings.ts'
 import type { SourceRef } from '../src/shared/sources.ts'
 import { kakao, kia, thresholds } from './real-data.ts'
 
@@ -36,11 +38,22 @@ if (noBasis.length) throw new Error(`계산 결과에 없는 근거 ID: ${noBasi
 const wrong = texts.flatMap(([t, b]) => unmatchedNumbers(t, calc, b).map((n) => `"${n.raw}" in ${t}`))
 if (wrong.length) throw new Error(`계산 결과에 없는 숫자 ${wrong.length}개:\n${wrong.join('\n')}`)
 
+// 표현 A·B: 모든 카드에 나와야 하고, 해석 문장과 함께 수정 줄로 만들어 검수(숫자 대조)를 통과해야 한다
+const words = Object.fromEntries(cards.map((c) => [c.id, wordings(c, calc, input.period)]))
+const noWords = cards.filter((c) => words[c.id]!.length !== 2)
+if (noWords.length) throw new Error(`표현 A·B가 없는 카드: ${noWords.map((c) => c.id).join(', ')}`)
+const lines = [...Object.values(words).flat(), ...Object.values(options).flat()].map((o) => ({
+  location: o.id, before: '', after: o.label, basis: o.basis ?? [], choiceIds: [o.id],
+}))
+const problems = reviewNumbers(lines, calc)
+if (problems.length) throw new Error(`검수 실패 ${problems.length}개:\n${problems.join('\n')}`)
+
 const dir = path.join(path.resolve(import.meta.dirname, '..'), 'data/.preview')
 await mkdir(dir, { recursive: true })
-await writeFile(path.join(dir, 'cards.json'), JSON.stringify({ file, sheet, cards, options }))
-console.log(`${file}: 카드 ${cards.length}개, 해석 ${Object.values(options).flat().length}개, 원본 위치 ${refs.length}개, 문장 ${texts.length}개의 숫자 확인 (계산 결과 ${calc.length}개) → data/.preview/cards.json (커밋되지 않음)`)
+await writeFile(path.join(dir, 'cards.json'), JSON.stringify({ file, sheet, cards, options, words }))
+console.log(`${file}: 카드 ${cards.length}개, 해석 ${Object.values(options).flat().length}개, 원본 위치 ${refs.length}개, 문장 ${texts.length}개의 숫자 확인 (계산 결과 ${calc.length}개), 수정 줄 ${lines.length}개 검수 통과 → data/.preview/cards.json (커밋되지 않음)`)
 for (const c of cards) {
   console.log(`  ${c.chart.kind.padEnd(12)} ${c.title}`)
+  for (const w of words[c.id]!) console.log(`      ${w.id.endsWith('/A') ? 'A' : 'B'} ${w.label}`)
   for (const o of options[c.id] ?? []) console.log(`      └ ${o.label}`)
 }

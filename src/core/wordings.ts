@@ -1,0 +1,100 @@
+// 6절 2번 "어떻게 쓸까"의 A(수치와 증감률 모두)·B(방향만) 문장. 코드 템플릿으로 만든다. LLM을 쓰지 않는다.
+// 문장마다 근거(basis)에는 그 문장에 쓴 숫자의 계산 결과 ID만 넣는다. 지난 분기 값이 문장에 남으면 검수에서 근거 밖 숫자로 잡힌다.
+// 문체는 지난 분기 보고서(합성 fixture)의 "영업수익은 전분기 대비 4.1% 감소한 520,100백만원입니다."를 따른다.
+import type { Card, Option } from '../shared/choices'
+import type { CalcResult } from './calculate.ts'
+import { splitCardId, type Period } from './find-patterns.ts'
+
+/**
+ * 카드 하나의 A·B 문장. name은 보고서에 쓸 항목 이름(항목 맞추기 결과), 없으면 수치 파일 이름에서 괄호를 뺀다.
+ * 카드의 근거 ID로 계산 결과를 찾으므로 근거가 모자라면 빈 배열을 돌려준다.
+ */
+export function wordings(card: Card, calc: CalcResult[], period: Period = '분기', name?: string): Option[] {
+  const { pattern, item } = splitCardId(card.id)
+  const basis = (card.basis ?? []).map((id) => calc.find((c) => c.id === id)).filter((c) => c !== undefined)
+  const of = (kind: string) => basis.filter((c) => c.kind === kind)
+  const label = name ?? item.replace(/\([^)]*\)/g, '').trim()
+  const prev = pattern === 'yoy' || period === '년' ? '전년' : '전분기'
+  const topic = `${label}${josa(label, '은', '는')}`
+  const A = (text: string, ids: CalcResult[]): Option => ({ id: `${card.id}/A`, label: text, basis: ids.map((c) => c.id) })
+  const B = (text: string, ids: CalcResult[]): Option => ({ id: `${card.id}/B`, label: text, basis: ids.map((c) => c.id) })
+
+  switch (pattern) {
+    case 'qoq':
+    case 'yoy':
+    case 'flat': {
+      const [r] = of('rate')
+      const values = of('value')
+      const after = values.find((v) => r && v.period === r.period.split('→')[1])
+      const before = values.find((v) => r && v.period === r.period.split('→')[0])
+      if (!r || !after || !before) return []
+      const amount = `${num(after.value)}${after.unit}`
+      if (pattern === 'flat') {
+        return [
+          A(`${topic} ${amount}${josa(after.unit, '으로', '로')} ${prev}와 비슷한 수준입니다.`, [after]),
+          B(`${topic} ${prev}와 비슷한 수준입니다.`, []),
+        ]
+      }
+      const pct = `${Math.abs(r.value).toFixed(1)}%`
+      if (before.value < 0 && after.value < 0) {
+        const shrink = r.value > 0
+        return [
+          A(`${topic} ${prev} 대비 적자 폭이 ${pct} ${shrink ? '줄어든' : '늘어난'} ${amount}입니다.`, [r, after]),
+          B(`${topic} ${prev}보다 적자 폭이 ${shrink ? '줄었' : '늘었'}습니다.`, []),
+        ]
+      }
+      const dir = r.value > 0 ? '증가' : '감소'
+      return [
+        A(`${topic} ${prev} 대비 ${pct} ${dir}한 ${amount}입니다.`, [r, after]),
+        B(`${topic} ${prev} 대비 ${dir}했습니다.`, []),
+      ]
+    }
+    case 'sign-flip': {
+      const values = of('value')
+      const after = values.at(-1)
+      if (!after) return []
+      const to = after.value < 0 ? '적자' : '흑자'
+      return [
+        A(`${topic} ${num(after.value)}${after.unit}${josa(after.unit, '으로', '로')} ${to} 전환했습니다.`, [after]),
+        B(`${topic} ${to}로 전환했습니다.`, []),
+      ]
+    }
+    case 'streak': {
+      const [s] = of('streak')
+      const last = of('value').at(-1)
+      if (!s || !last) return []
+      const n = `${Math.abs(s.value)}${s.unit} 연속`
+      const dir = s.value > 0 ? '증가' : '감소'
+      return [
+        A(`${topic} ${n} ${dir}해 ${num(last.value)}${last.unit}입니다.`, [s, last]),
+        B(`${topic} ${n} ${dir}했습니다.`, [s]),
+      ]
+    }
+    case 'margin': {
+      const [m0, m1] = of('margin')
+      const [pp] = of('margin-pp')
+      if (!m0 || !m1 || !pp) return []
+      const margin = name ?? m0.item
+      const t = `${margin}${josa(margin, '은', '는')}`
+      const dir = pp.value < 0 ? '하락' : '상승'
+      return [
+        A(`${t} ${m0.value.toFixed(1)}%에서 ${m1.value.toFixed(1)}%로 ${Math.abs(pp.value).toFixed(1)}%p ${dir}했습니다.`, [m0, m1, pp]),
+        B(`${t} ${prev}보다 ${pp.value < 0 ? '낮아' : '높아'}졌습니다.`, []),
+      ]
+    }
+  }
+  return []
+}
+
+/** 받침이 있으면 a(은, 으로), 없으면 b(는, 로). ㄹ 받침 뒤 '으로'는 '로'. 한글이 아니면(%, 숫자) b */
+export function josa(word: string, a: string, b: string): string {
+  const ch = word.replace(/\([^)]*\)/g, '').trim().at(-1) ?? ''
+  const code = ch.charCodeAt(0) - 0xac00
+  if (code < 0 || code > 11171) return b
+  const final = code % 28
+  if (final === 0) return b
+  if (a === '으로' && final === 8) return b // ㄹ
+  return a
+}
+
+const num = (v: number) => v.toLocaleString('ko-KR')
