@@ -75,7 +75,7 @@ export function wordings(card: Card, calc: CalcResult[], period: Period = '분�
       const [m0, m1] = of('margin')
       const [pp] = of('margin-pp')
       if (!m0 || !m1 || !pp) return []
-      const margin = name ?? m0.item
+      const margin = name ? `${name}률` : m0.item // name은 이익 항목의 보고서 이름 (영업이익 → 영업이익률)
       const t = `${margin}${josa(margin, '은', '는')}`
       const dir = pp.value < 0 ? '하락' : '상승'
       return [
