@@ -1,5 +1,6 @@
 # AI 도구의 작업 상태
 .omc/
+.claude/
 .claude/settings.local.json
 
 # 의존성

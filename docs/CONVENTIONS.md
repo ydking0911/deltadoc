@@ -132,7 +132,8 @@ gh pr create --title "[FEAT] 엑셀 수치 추출" --body-file pr.md --base main
 
 - **형식은 HWPX 하나를 먼저 끝까지 만든다.** DOCX(Claude API의 docx 스킬)와 XLSX(엑셀 라이브러리)는 HWPX가 저장까지 끝난 뒤에 순서대로 붙인다. 그 전에는 두 형식의 코드와 의존성을 넣지 않는다.
 - kordoc 버전은 `patchHwpx` 를 확인한 4.25.56 으로 고정한다. 올릴 때는 `adapters/hwpx` 테스트를 다시 돌린다.
-- **kordoc은 선택 의존성 없이 설치한다.** 저장소 루트의 `.npmrc` 에 `omit=optional` 을 적는다. 선택 의존성은 OCR·PDF·이미지용이라 이 프로그램에 필요 없고, 그중 `onnxruntime-node` 하나가 294MB다.
+- **`.npmrc` 에 `omit=optional` 을 적지 않는다.** Vite(rolldown)의 플랫폼 바이너리(`@rolldown/binding-*`)도 선택 의존성이라, 빼면 빌드와 `npm run dev` 가 돌지 않는다. `npm ci` 로 그대로 설치한다.
+- **kordoc의 선택 의존성은 설치 파일에 넣지 않는다.** `onnxruntime-node`(294MB), `sharp`, `@hyzyla/pdfium`, `@huggingface/tokenizers`, `zxing-wasm` 은 OCR·PDF·이미지용이라 이 프로그램에 필요 없다. 개발 폴더에는 설치되지만, 설치 파일을 만들 때 electron-builder의 `files` 설정에서 뺀다.
 - kordoc은 메인 프로세스에서만 부른다. 화면과 preload에서는 import하지 않는다.
 - **kordoc에 넘기는 글은 줄바꿈을 LF로 바꿔서 넘긴다.** CRLF가 섞이면 고친 내용은 맞게 들어가도 `patchHwpx` 의 검증 결과가 "다름"으로 나온다. 줄바꿈 정리는 `adapters/kordoc` 에서 한다.
 - DB, 서버, Docker는 쓰지 않는다. 프로그램 하나가 사용자 PC에서 혼자 돈다.
