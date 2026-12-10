@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest'
+import { createChoiceBroker } from '../../src/agent/choice-broker'
+import { MAX_REVIEW, runReport, type Deps } from '../../src/agent/run-report'
+import type { AgentEvent } from '../../src/shared/agent-events'
+import type { ChangeLine } from '../../src/shared/changes'
+import type { Card, ChoiceAnswer, ChoiceRequest } from '../../src/shared/choices'
+
+const cards: Card[] = [
+  { id: 'op', agent: 'calc', title: '영업이익 전분기 대비 -38.2%', evidence: ['opIncome'] },
+  { id: 'rev', agent: 'calc', title: '매출 전분기 대비 +1.8%', evidence: ['revenue'] },
+]
+const tableLine: ChangeLine = { location: 'table', before: '37,700', after: '23,300', basis: ['c1'], choiceIds: [] }
+
+type Answerer = (r: ChoiceRequest) => ChoiceAnswer | Promise<ChoiceAnswer>
+
+/** 기본 답: op 카드만 넣고, 표현 A, 해석 첫 번째, 원인은 직접 쓰기, 전망은 비우기, 반영 */
+const defaultAnswer: Answerer = (r) => {
+  if (r.kind === 'include') return { requestId: r.id, pick: r.card.id === 'op' ? 'yes' : 'no' }
+  if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
+  if (r.kind === 'wording' || r.kind === 'interpretation') return { requestId: r.id, pick: r.options[0]!.id }
+  if (r.kind === 'cause') return { requestId: r.id, write: '신규 사업 준비로 외주비가 늘었다' }
+  return { requestId: r.id, skip: true }
+}
+
+function fakeDeps(over: Partial<Deps<{ rows: string[] }, null, null>> = {}, answer: Answerer = defaultAnswer) {
+  const deps: Deps<{ rows: string[] }, null, null> = {
+    read: async () => ({ rows: ['revenue', 'opIncome'] }),
+    match: async () => null,
+    calculate: () => null,
+    findPatterns: () => cards,
+    interpret: async () => ({ op: [{ id: 'i1', label: '매출보다 비용이 더 늘었다' }] }),
+    findSources: async () => ({ op: { cause: [], outlook: [] } }),
+    wordings: () => [
+      { id: 'A', label: '영업이익은 전분기 대비 38.2% 감소했다' },
+      { id: 'B', label: '영업이익은 전분기 대비 감소했다' },
+    ],
+    tableLines: () => [tableLine],
+    compose: async (s, ids) => [
+      { location: `p-${s.card.id}`, before: '', after: s.card.title, basis: s.card.evidence, choiceIds: ids },
+    ],
+    review: () => [],
+    patch: async () => 'out.hwpx',
+    verify: async () => [],
+    ask: async (r) => answer(r),
+    ...over,
+  }
+  return deps
+}
+
+async function run(deps: Deps<{ rows: string[] }, null, null>, signal?: AbortSignal) {
+  const events: AgentEvent[] = []
+  const output = await runReport(deps, (e) => events.push(e), signal)
+  return { output, events }
+}
+
+describe('runReport', () => {
+  it('사용자가 고른 카드만 수정 목록에 들어가고 저장까지 끝난다', async () => {
+    let patched: ChangeLine[] = []
+    const { output, events } = await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }))
+
+    expect(output).toBe('out.hwpx')
+    expect(patched.map((l) => l.location)).toEqual(['table', 'p-op'])
+    expect(events.at(-1)).toMatchObject({ type: 'done', output: 'out.hwpx' })
+  })
+
+  it('모든 이벤트의 seq가 1부터 1씩 늘어난다', async () => {
+    const { events } = await run(fakeDeps())
+    expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1))
+  })
+
+  it('사용자가 답할 때까지 다음 단계로 가지 않는다', async () => {
+    const broker = createChoiceBroker()
+    const events: AgentEvent[] = []
+    const done = runReport(fakeDeps({ ask: broker.ask }), (e) => events.push(e))
+    await tick()
+
+    const wait = events.at(-1)
+    expect(wait).toMatchObject({ type: 'wait', step: 'choose', request: { kind: 'include' } })
+    expect(events.some((e) => e.type === 'step' && e.step === 'changes')).toBe(false)
+
+    // 이후 질문은 기본 답으로 받는다
+    broker.answer({ requestId: (wait as { request: ChoiceRequest }).request.id, pick: 'no' })
+    for (let i = 0; i < 20 && !events.some((e) => e.type === 'done'); i++) {
+      await tick()
+      const last = events.at(-1)
+      if (last?.type === 'wait') broker.answer(await defaultAnswer(last.request))
+    }
+    expect(await done).toBe('out.hwpx')
+  })
+
+  it('없는 선택지를 고르면 받지 않고 다시 묻는다', async () => {
+    let tries = 0
+    const answer: Answerer = (r) =>
+      r.kind === 'wording' && tries++ === 0 ? { requestId: r.id, pick: 'Z' } : defaultAnswer(r)
+    const { events } = await run(fakeDeps({}, answer))
+
+    const wordingWaits = events.filter((e) => e.type === 'wait' && e.request.kind === 'wording')
+    expect(wordingWaits).toHaveLength(2)
+    expect(events.at(-1)?.type).toBe('done')
+  })
+
+  it('표현은 비워 둘 수 없다', async () => {
+    let tries = 0
+    const answer: Answerer = (r) =>
+      r.kind === 'wording' && tries++ === 0 ? { requestId: r.id, skip: true } : defaultAnswer(r)
+    const { events } = await run(fakeDeps({}, answer))
+    expect(events.filter((e) => e.type === 'wait' && e.request.kind === 'wording')).toHaveLength(2)
+  })
+
+  it('반영을 거절하면 그 카드를 다시 묻는다', async () => {
+    let applies = 0
+    const answer: Answerer = (r) =>
+      r.kind === 'apply' ? { requestId: r.id, pick: applies++ === 0 ? 'no' : 'yes' } : defaultAnswer(r)
+    const { events, output } = await run(fakeDeps({}, answer))
+    expect(events.filter((e) => e.type === 'wait' && e.request.kind === 'wording')).toHaveLength(2)
+    expect(output).toBe('out.hwpx')
+  })
+
+  it('사용자 선택이 없는 문장 줄이 들어가면 검수가 막는다', async () => {
+    const compose: Deps<{ rows: string[] }, null, null>['compose'] = async () => [
+      { location: 'p-sneak', before: '', after: 'AI가 덧붙인 문장', basis: [], choiceIds: [] },
+    ]
+    const { events, output } = await run(fakeDeps({ compose }))
+
+    expect(output).toBeNull()
+    const failed = events.filter((e) => e.type === 'review-failed')
+    expect(failed).toHaveLength(MAX_REVIEW)
+    expect(failed[0]).toMatchObject({ problems: [expect.stringContaining('UNCHOSEN')] })
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'REVIEW_FAILED' } })
+  })
+
+  it('검수가 실패하면 다시 만들고, 통과하면 저장한다', async () => {
+    const attempts: number[] = []
+    let reviews = 0
+    const { output } = await run(
+      fakeDeps({
+        compose: async (s, ids, attempt) => (
+          attempts.push(attempt),
+          [{ location: 'p-op', before: '', after: s.card.title, basis: [], choiceIds: ids }]
+        ),
+        review: () => (reviews++ === 0 ? ['숫자 37,700이 남아 있다'] : []),
+      }),
+    )
+    expect(attempts).toEqual([1, 2])
+    expect(output).toBe('out.hwpx')
+  })
+
+  it('해석 후보와 원인·전망 후보를 동시에 만든다', async () => {
+    const started: string[] = []
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const deps = fakeDeps({
+      interpret: async () => (started.push('interpret'), await gate, { op: [{ id: 'i1', label: '해석' }] }),
+      findSources: async () => (started.push('sources'), await gate, { op: { cause: [], outlook: [] } }),
+    })
+    const done = run(deps)
+    await tick()
+    expect(started).toEqual(['interpret', 'sources'])
+    release()
+    expect((await done).output).toBe('out.hwpx')
+  })
+
+  it('결과 확인이 계속 틀리면 두 번 저장해 보고 실패로 끝난다', async () => {
+    let patches = 0
+    const { events } = await run(
+      fakeDeps({ patch: async () => (patches++, 'out.hwpx'), verify: async () => ['23,300이 없다'] }),
+    )
+    expect(patches).toBe(2)
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'VERIFY_FAILED' } })
+  })
+
+  it('멈추면 기다리던 선택이 풀리고 ABORTED로 끝난다', async () => {
+    const controller = new AbortController()
+    const broker = createChoiceBroker()
+    const events: AgentEvent[] = []
+    const done = runReport(fakeDeps({ ask: broker.ask }), (e) => events.push(e), controller.signal)
+    await tick()
+    expect(events.at(-1)?.type).toBe('wait')
+
+    controller.abort()
+    expect(await done).toBeNull()
+    expect(events.at(-1)).toMatchObject({ type: 'error', step: 'choose', error: { code: 'ABORTED' } })
+  })
+
+  it('의존성이 던진 오류도 error 이벤트로 끝난다', async () => {
+    const { events } = await run(fakeDeps({ read: async () => Promise.reject(new Error('파일 없음')) }))
+    expect(events.at(-1)).toMatchObject({ type: 'error', step: 'read', error: { code: 'UNEXPECTED' } })
+  })
+
+  it('커서 이벤트는 단계에 맞는 에이전트로 나간다', async () => {
+    const { events } = await run(fakeDeps())
+    const agentsBy = (step: string) =>
+      new Set(events.filter((e) => e.type === 'cursor' && e.step === step).map((e) => (e as { agent: string }).agent))
+    expect(agentsBy('read')).toEqual(new Set(['find']))
+    expect(agentsBy('candidates')).toEqual(new Set(['calc', 'find']))
+    expect(agentsBy('choose')).toEqual(new Set(['edit']))
+    expect(agentsBy('review')).toEqual(new Set(['review']))
+  })
+})
+
+function tick() {
+  return new Promise((r) => setTimeout(r, 0))
+}
