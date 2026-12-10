@@ -144,6 +144,9 @@ export const calcId = (kind: string, item: string, period: string) => `${kind}:$
 const span = (a: ChartPoint, b: ChartPoint) => `${a.label}→${b.label}`
 const values = (item: string, ...ps: ChartPoint[]) => ps.map((p) => calcId('value', item, p.label))
 
+/** 항목 맞추기에 넘길 수치 쪽 이름: 수치 파일 항목 + 계산한 이익률(영업이익률). 보고서 표에 이익률 행이 있으면 짝이 된다 */
+export const numberNames = (input: PatternInput) => [...input.items.map((s) => s.item), ...(input.margin ? [`${input.margin.profit}률`] : [])]
+
 /** 카드 ID는 '패턴:항목'이다 */
 export function splitCardId(id: string): { pattern: string; item: string } {
   const i = id.indexOf(':')

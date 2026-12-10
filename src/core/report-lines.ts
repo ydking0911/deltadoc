@@ -20,6 +20,7 @@ export function blocks(markdown: string): string[] {
  * 표 숫자 갱신 줄. 사용자 선택 없이 들어간다.
  * 표 머리에서 수치 파일 기간과 숫자가 같은 열(3분기 = 3Q)을 찾아 한 기간씩 민다(2분기|3분기 → 3분기|4분기).
  * 민 열은 그 기간 값으로, "대비" 열은 마지막 두 기간의 증감률로 채운다. 제목의 지난 기간 이름도 바꾼다.
+ * 이익률 행(영업이익률)은 계산한 이익률과 %p 차이로 채운다.
  * periods는 수치 파일의 기간 이름(오래된 것부터, 마지막이 이번 기간).
  */
 export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
@@ -51,15 +52,18 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
       if (ri === 0 || /^:?-+:?$/.test(r[0] ?? '')) return
       const pair = pairs.find((p) => p.report === r[0])
       if (!pair) return // 못 맞춘 행은 그대로 둔다. 지난 값이 남으면 staleValues 가 잡는다
+      const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
       r.forEach((cell, c) => {
         const id =
           next[c] !== undefined
-            ? `value:${pair.numbers}:${next[c]}`
+            ? `${margin ? 'margin' : 'value'}:${pair.numbers}:${next[c]}`
             : head[c]?.includes('대비') && ca !== undefined && cb !== undefined
-              ? `rate:${pair.numbers}:${next[ca]}→${next[cb]}`
+              ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${next[ca]}→${next[cb]}`
               : undefined
         const v = id && value(id)
-        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, v.unit === '%', paren), [v.id]))
+        // 단위 글자는 지난 칸을 따른다 (실제 IR은 "%pt")
+        const suffix = v && v.unit.startsWith('%') ? (cell.match(/%\w*$/)?.[0] ?? v.unit) : ''
+        if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, cell, suffix, paren), [v.id]))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
           const [b0, b1] = [ca, cb].map((k) => value(`value:${pair.numbers}:${next[k!]}`))
@@ -155,13 +159,15 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
  * 숫자 대조는 수정 줄 안만 보므로, 수정 줄이 없는 자리는 여기서 본다.
  */
 export function staleValues(markdown: string, lines: ChangeLine[], calc: CalcResult[], last: string, labels: string[] = []): string[] {
-  const old = calc.filter((c) => (c.kind === 'value' && c.period === last) || (c.kind === 'rate' && c.period.endsWith(`→${last}`)))
+  const old = calc.filter(
+    (c) => ((c.kind === 'value' || c.kind === 'margin') && c.period === last) || ((c.kind === 'rate' || c.kind === 'margin-pp') && c.period.endsWith(`→${last}`)),
+  )
   const touched = new Set(lines.map((l) => l.location))
   const problems: string[] = []
   const check = (loc: string, text: string) => {
     if (touched.has(loc)) return
     for (const n of numbersIn(text, labels)) {
-      const hit = old.find((c) => (c.unit === '%') === (n.unit === '%') && round(Math.abs(c.value), n.decimals) === Math.abs(n.value))
+      const hit = old.find((c) => (c.unit === '%' || c.unit === '%p' ? c.unit : '') === n.unit && round(Math.abs(c.value), n.decimals) === Math.abs(n.value))
       if (hit) problems.push(`${loc}: 지난 값 "${n.raw}"가 남아 있다 (${hit.id})`)
     }
   }
@@ -194,13 +200,13 @@ const round = (v: number, d: number) => Number(v.toFixed(d))
 const startsWithTopic = (b: string, name: string) => !b.startsWith('#') && !isTable(b) && new RegExp(`^${escape(name)}(은|는|이|가|도|의|\\s)`).test(b)
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** 지난 칸의 모양(소수 자리, +부호, %)과 표의 음수 표기(괄호)를 따라 쓴다. ponytail: △ 표기는 아직 모른다 */
-function format(v: number, old: string, pct: boolean, paren = false): string {
+/** 지난 칸의 모양(소수 자리, +부호)과 표의 음수 표기(괄호)를 따라 쓴다. suffix는 %, %p 같은 단위 글자. ponytail: △ 표기는 아직 모른다 */
+function format(v: number, old: string, suffix: string, paren = false): string {
   const d = old.match(/\.(\d+)/)?.[1]?.length ?? 0
   const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d })
-  if (v < 0 && paren && !pct) return `(${s})`
+  if (v < 0 && paren && !suffix) return `(${s})`
   const sign = v < 0 ? '-' : /^[+\-−]/.test(old) && v > 0 ? '+' : ''
-  return `${sign}${s}${pct ? '%' : ''}`
+  return `${sign}${s}${suffix}`
 }
 
 const line = (location: string, before: string, after: string, basis: string[], choiceIds: string[] = []): ChangeLine => ({

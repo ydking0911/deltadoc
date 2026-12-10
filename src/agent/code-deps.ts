@@ -2,7 +2,7 @@
 // 항목 맞추기는 config 이름 짝만, 해석은 코드 해석만, 원인·전망은 직접 쓰기만, 문장은 템플릿 그대로.
 // 파일 읽기와 문서 고치기(kordoc)는 인자로 받는다. agent는 adapters를 직접 import하지 않는다 (CONVENTIONS 4절).
 import { calculate, type CalcResult } from '../core/calculate.ts'
-import { findPatterns, type Thresholds } from '../core/find-patterns.ts'
+import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, type ItemPair } from '../core/match-items.ts'
 import { applyLines, blocks, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
@@ -52,7 +52,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     async match({ numbers, report: md }) {
       const unit = reportUnit(md)
       const input = unit ? scaleInput(numbers, unit) : numbers
-      const pairs = matchItems(input.items.map((s) => s.item), reportItemsFromMarkdown(md), i.aliases).pairs
+      const pairs = matchItems(numberNames(input), reportItemsFromMarkdown(md), i.aliases).pairs
       return { input, report: md, pairs, mentioned: mentionedItems(md, pairs) }
     },
     calculate(m) {
