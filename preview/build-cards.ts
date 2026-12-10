@@ -1,10 +1,12 @@
 // 실제 공시 엑셀(data/, 커밋 안 함)로 카드와 그래프를 만들어 data/.preview/cards.json 에 쓴다.
 // 실행: npm run preview:data -- <xlsx 경로>   (기본: 카카오 2024 연결재무제표)
-// ponytail: 패턴은 아직 손으로 고른다. core 패턴 규칙이 생기면 그 결과로 바꾼다.
+// 패턴 카드는 core 규칙(find-patterns)이 낸다. 해석 카드 두 개(기여도, 구성비)는 아직 손으로 만든다.
+// ponytail: 카카오 시트 배치(A열 항목, F~I열 분기)를 가정한다. 항목 맞추기(2단계)가 생기면 그 결과로 바꾼다.
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { readCells, type Sheet } from '../src/adapters/xlsx/read-cells.ts'
 import { chooseChart, type ChartInput } from '../src/core/choose-chart.ts'
+import { findPatterns, type ItemSeries } from '../src/core/find-patterns.ts'
 import { parseNumber } from '../src/core/parse-number.ts'
 import type { ChartPoint } from '../src/shared/charts.ts'
 
@@ -33,7 +35,6 @@ const derived = (label: string, value: number, ...from: ChartPoint[]): ChartPoin
   value,
   sources: from.flatMap((p) => p.sources),
 })
-const pct = (a: number, b: number) => ((b - a) / Math.abs(a)) * 100
 
 // 손익계산서 블록: 4행 머리, 5행 열 이름 (B:2023 C:2024 F~I: 2024 1~4Q)
 const Q = ['F', 'G', 'H', 'I'] as const
@@ -41,7 +42,6 @@ const QL = ['1Q', '2Q', '3Q', '4Q']
 const rev = rowOf('영업수익')
 const cost = rowOf('영업비용')
 const op = rowOf('영업이익')
-const etc = rowOf('기타비용')
 const net = rowOf('당기순이익(손실)')
 const bsStart = rowOf('항목', 20) // 재무상태표 블록
 const curL = rowOf('유동부채', bsStart)
@@ -53,12 +53,25 @@ const opQ = Q.map((c, i) => point(QL[i]!, c, op))
 const revQ = Q.map((c, i) => point(QL[i]!, c, rev))
 const costQ = Q.map((c, i) => point(QL[i]!, c, cost))
 
-const inputs: { id: string; title: string; input: ChartInput }[] = [
-  {
-    id: 'op-qoq',
-    title: `영업이익 전분기 대비 ${pct(opQ[2]!.value, opQ[3]!.value).toFixed(1)}%`,
-    input: { pattern: 'qoq', item: '영업이익', unit: '백만원', before: opQ[2]!, after: opQ[3]! },
-  },
+/** 손익계산서 항목(영업수익 ~ 당기순이익) 중 네 분기 값이 모두 있는 것 */
+const items: ItemSeries[] = sheet.cells
+  .filter((c) => c.col === 1 && c.row >= rev && c.row <= net)
+  .flatMap((c): ItemSeries[] => {
+    const nums = [...Q, 'B', 'C'].map((col) => parseNumber(at(sheet, `${col}${c.row}`)?.text ?? ''))
+    if (nums.some((n) => n === null)) return []
+    const name = c.text.trim()
+    return [{
+      item: name,
+      unit: '백만원',
+      quarters: Q.map((col, i) => point(QL[i]!, col, c.row)),
+      yoy: { before: point('2023', 'B', c.row), after: point('2024', 'C', c.row) },
+      profit: name.includes('이익'),
+    }]
+  })
+const patternCards = findPatterns({ items, margin: { revenue: '영업수익', profit: '영업이익' } })
+
+/** 해석(5.2절) 예시. 해석 규칙이 생기면 그 결과로 바꾼다 */
+const interpretations: { id: string; title: string; input: ChartInput }[] = [
   {
     id: 'op-contribution',
     title: '영업이익 감소: 영업수익 증가보다 영업비용 증가가 컸다',
@@ -73,31 +86,6 @@ const inputs: { id: string; title: string; input: ChartInput }[] = [
       ],
       end: opQ[3]!,
     },
-  },
-  {
-    id: 'margin',
-    title: `영업이익률 ${((opQ[2]!.value / revQ[2]!.value) * 100).toFixed(1)}% → ${((opQ[3]!.value / revQ[3]!.value) * 100).toFixed(1)}%`,
-    input: {
-      pattern: 'margin',
-      unit: '백만원',
-      revenue: revQ,
-      margin: QL.map((l, i) => derived(l, (opQ[i]!.value / revQ[i]!.value) * 100, opQ[i]!, revQ[i]!)),
-    },
-  },
-  {
-    id: 'net-flip',
-    title: '당기순이익 4분기 적자 전환',
-    input: { pattern: 'sign-flip', item: '당기순이익', unit: '백만원', points: Q.map((c, i) => point(QL[i]!, c, net)) },
-  },
-  {
-    id: 'etc-streak',
-    title: '기타비용 3분기 연속 증가',
-    input: { pattern: 'streak', item: '기타비용', unit: '백만원', points: Q.map((c, i) => point(QL[i]!, c, etc)) },
-  },
-  {
-    id: 'op-yoy',
-    title: `연간 영업이익 전년 대비 +${pct(point('', 'B', op).value, point('', 'C', op).value).toFixed(1)}%`,
-    input: { pattern: 'yoy', item: '연간 영업이익', unit: '백만원', before: point('2023', 'B', op), after: point('2024', 'C', op) },
   },
   {
     id: 'bs-share',
@@ -115,7 +103,10 @@ const inputs: { id: string; title: string; input: ChartInput }[] = [
 const out = {
   file: path.basename(file),
   sheet,
-  cards: inputs.map(({ id, title, input }) => ({ id, title, chart: chooseChart(input) })),
+  cards: [
+    ...patternCards,
+    ...interpretations.map(({ id, title, input }) => ({ id, title, evidence: ['해석 예시 (손으로 만듦)'], chart: chooseChart(input) })),
+  ],
 }
 const dir = path.join(root, 'data/.preview')
 await mkdir(dir, { recursive: true })
