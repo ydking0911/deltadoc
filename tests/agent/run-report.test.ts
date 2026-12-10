@@ -13,6 +13,7 @@ const cards: Card[] = [
 ]
 const tableLine: ChangeLine = { location: 'table', before: '37,700', after: '23,300', basis: ['c1'], choiceIds: [] }
 
+type LineRequest = Extract<ChoiceRequest, { kind: 'line' }>
 type Answerer = (r: ChoiceRequest) => ChoiceAnswer | Promise<ChoiceAnswer>
 
 /** 기본 답: op 카드만 넣고, 표현 A, 해석 첫 번째, 원인은 직접 쓰기, 전망은 비우기, 반영 */
@@ -189,6 +190,48 @@ describe('runReport', () => {
     )
     expect(asked).toEqual([['p-op: 근거에 없는 숫자 "30%"'], []])
     expect(output).toBe('out.hwpx')
+  })
+
+  it('지난 분기 설명 줄은 그대로 두기·지우기·고쳐 쓰기를 묻고, 고쳐 쓴 줄이 검수에 걸리면 다시 묻는다', async () => {
+    const old = (location: string, before: string, stale: string[] = []) => ({ location, before, draft: `${before} (초안)`, stale, basis: ['c1'] })
+    const asked: LineRequest[] = []
+    let patched: ChangeLine[] = []
+    const deps = fakeDeps(
+      {
+        oldLines: () => [old('b1:l0', '- 전망 문장'), old('b1:l1', '- (YoY) 구독 +17%', ['지난 값 "+17%"']), old('b2:l0', '1) 각주')],
+        review: (lines) => lines.filter((l) => l.after.includes('99')).map((l) => `${l.location}: 근거에 없는 숫자 "99"`),
+        patch: async (l) => ((patched = l), 'out.hwpx'),
+      },
+      (r) => {
+        if (r.kind !== 'line') return defaultAnswer(r)
+        asked.push(r)
+        if (r.location === 'b1:l0') return { requestId: r.id, pick: 'keep' }
+        if (r.location === 'b1:l1') return { requestId: r.id, write: r.problems.length ? '(YoY) 구독 +18%' : '(YoY) 구독 +99%' }
+        return { requestId: r.id, pick: 'delete' }
+      },
+    )
+    const { output } = await run(deps)
+    expect(output).toBe('out.hwpx')
+    // 지난 값이 남은 줄은 그대로 둘 수 없다
+    expect(asked.find((r) => r.location === 'b1:l1')!.options.map((o) => o.id)).toEqual(['delete'])
+    expect(asked.filter((r) => r.location === 'b1:l1').map((r) => r.problems.length)).toEqual([0, 1])
+    expect(asked.filter((r) => r.location === 'b1:l1')[1]!.draft).toBe('- (YoY) 구독 +99%') // 걸린 글을 초안으로 다시 보여 준다
+    expect(patched.filter((l) => l.location.includes(':l')).map((l) => [l.location, l.after])).toEqual([
+      ['b1:l1', '- (YoY) 구독 +18%'], // 글머리 표시를 붙인다
+      ['b2:l0', ''], // 지운 줄
+    ])
+  })
+
+  it('지난 줄 질문은 비워 둘(skip) 수 없다', async () => {
+    let first = true
+    const asked: LineRequest[] = []
+    const deps = fakeDeps({ oldLines: () => [{ location: 'b1:l0', before: '- 문장', draft: '- 문장', stale: [], basis: [] }] }, (r) => {
+      if (r.kind !== 'line') return defaultAnswer(r)
+      asked.push(r)
+      return first ? ((first = false), { requestId: r.id, skip: true }) : { requestId: r.id, pick: 'keep' }
+    })
+    expect((await run(deps)).output).toBe('out.hwpx')
+    expect(asked).toHaveLength(2)
   })
 
   it('해석 후보와 원인·전망 후보를 동시에 만든다', async () => {

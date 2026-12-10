@@ -6,7 +6,7 @@ import { checkSources, numberParagraphs, type SourceCandidate } from '../core/fi
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, type ItemPair } from '../core/match-items.ts'
-import { applyLines, blocks, compareReports, figureLines, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
+import { applyLines, blocks, bulletLines, compareReports, figureLines, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { wordings } from '../core/wordings.ts'
@@ -88,7 +88,17 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     },
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
     // 표 숫자와 한 줄 수치는 사용자 선택 없이 들어간다 (틀은 지난 보고서 그대로, 숫자만 계산 결과)
-    tableLines: (c) => [...tableLines(c.report, c.calc, c.pairs, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods)],
+    tableLines: (c) => [
+      ...tableLines(c.report, c.calc, c.pairs, c.periods),
+      ...figureLines(c.report, c.calc, c.pairs, c.periods),
+      ...bulletLines(c.report, c.calc, c.pairs, c.periods).auto,
+    ],
+    // 설명 글머리표는 사용자가 고친다. 고쳐 쓴 숫자는 이번 기간 계산 결과나 메모에 있어야 한다
+    oldLines(c) {
+      const latest = c.periods.at(-1) ?? ''
+      const basis = [...c.calc.filter((x) => x.period === latest || x.period.endsWith(`→${latest}`)).map((x) => x.id), ...(memo.trim() ? [memo] : [])]
+      return bulletLines(c.report, c.calc, c.pairs, c.periods).ask.map((a) => ({ ...a, basis }))
+    },
     compose: async (selection, ids) => [paragraphLine(report, selection, ids, calc!.pairs)],
     review: (lines) => [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)],
     patch: (lines) => i.patch(applyLines(report, lines)),
