@@ -63,7 +63,7 @@ function itemPatterns(s: ItemSeries, t: Thresholds, period: Period): Found[] {
       out.push(
         found(FIRST, `sign-flip:${s.item}`, `${s.item} ${after.label} ${after.value < 0 ? '적자' : '흑자'} 전환`,
           [`${before.label} ${num(before.value)} → ${after.label} ${num(after.value)}`, '기준: 부호가 바뀜'],
-          { pattern: 'sign-flip', item: s.item, unit: s.unit, points: q }),
+          { pattern: 'sign-flip', item: s.item, unit: s.unit, points: q }, values(s.item, before, after)),
       )
     }
     const r = rate(before.value, after.value)
@@ -71,13 +71,15 @@ function itemPatterns(s: ItemSeries, t: Thresholds, period: Period): Found[] {
       out.push(
         found(Math.abs(r) / t.jumpPct, `qoq:${s.item}`, `${s.item} ${prev(period)} 대비 ${change(s, before, after, r)}`,
           [formula(before, after, r), `기준: 절댓값 ${t.jumpPct}% 이상`],
-          { pattern: 'qoq', item: s.item, unit: s.unit, before, after }),
+          { pattern: 'qoq', item: s.item, unit: s.unit, before, after },
+          [...values(s.item, before, after), calcId('rate', s.item, span(before, after))]),
       )
     } else if (r !== null && Math.abs(r) < t.flatPct) {
       out.push(
         found(LAST, `flat:${s.item}`, `${s.item} ${prev(period)}와 거의 같음 (${signed(r)}%)`,
           [formula(before, after, r), `기준: 절댓값 ${t.flatPct}% 미만`],
-          { pattern: 'flat', item: s.item, unit: s.unit, before, after }),
+          { pattern: 'flat', item: s.item, unit: s.unit, before, after },
+          [...values(s.item, before, after), calcId('rate', s.item, span(before, after))]),
       )
     }
   }
@@ -89,7 +91,8 @@ function itemPatterns(s: ItemSeries, t: Thresholds, period: Period): Found[] {
       out.push(
         found(Math.abs(r) / t.jumpPct, `yoy:${s.item}`, `${s.item} 전년 대비 ${change(s, b, a, r)}`,
           [formula(b, a, r), `기준: 절댓값 ${t.jumpPct}% 이상`],
-          { pattern: 'yoy', item: s.item, unit: s.unit, before: b, after: a }),
+          { pattern: 'yoy', item: s.item, unit: s.unit, before: b, after: a },
+          [...values(s.item, b, a), calcId('rate', s.item, span(b, a))]),
       )
     }
   }
@@ -100,7 +103,8 @@ function itemPatterns(s: ItemSeries, t: Thresholds, period: Period): Found[] {
     out.push(
       found(Math.abs(n) / t.streak, `streak:${s.item}`, `${s.item} ${Math.abs(n)}${period} 연속 ${n > 0 ? '증가' : '감소'}`,
         [shown.map((p) => `${p.label} ${num(p.value)}`).join(n > 0 ? ' < ' : ' > '), `기준: ${t.streak}${period} 이상`],
-        { pattern: 'streak', item: s.item, unit: s.unit, points: q }),
+        { pattern: 'streak', item: s.item, unit: s.unit, points: q },
+        [...values(s.item, ...shown), calcId('streak', s.item, q.at(-1)!.label)]),
     )
   }
   return out
@@ -122,8 +126,14 @@ function marginPattern(items: ItemSeries[], names: { revenue: string; profit: st
   if (Math.abs(d) < t.marginPp) return null
   return found(Math.abs(d) / t.marginPp, `margin:${op.item}`, `${op.item}률 ${a.value.toFixed(1)}% → ${b.value.toFixed(1)}%`,
     [`${op.item} ÷ ${rev.item}: ${a.label} ${a.value.toFixed(1)}% → ${b.label} ${b.value.toFixed(1)}% (${signed(d)}%p)`, `기준: 절댓값 ${t.marginPp}%p 이상`],
-    { pattern: 'margin', unit: rev.unit, revenue: rev.periods, margin })
+    { pattern: 'margin', unit: rev.unit, revenue: rev.periods, margin },
+    [calcId('margin', `${op.item}률`, a.label), calcId('margin', `${op.item}률`, b.label), calcId('margin-pp', `${op.item}률`, span(a, b))])
 }
+
+/** 계산 결과 ID (calculate.ts). 카드와 해석이 근거로 단다 */
+export const calcId = (kind: string, item: string, period: string) => `${kind}:${item}:${period}`
+const span = (a: ChartPoint, b: ChartPoint) => `${a.label}→${b.label}`
+const values = (item: string, ...ps: ChartPoint[]) => ps.map((p) => calcId('value', item, p.label))
 
 /** 카드 ID는 '패턴:항목'이다 */
 export function splitCardId(id: string): { pattern: string; item: string } {
@@ -147,9 +157,9 @@ export function streak(points: ChartPoint[]): number {
   return dir(last) * n
 }
 
-const found = (score: number, id: string, title: string, evidence: string[], input: ChartInput): Found => ({
+const found = (score: number, id: string, title: string, evidence: string[], input: ChartInput, basis: string[]): Found => ({
   score,
-  card: { id, agent: 'find', title, evidence, chart: chooseChart(input) },
+  card: { id, agent: 'find', title, evidence, chart: chooseChart(input), basis },
 })
 /** 이익 항목이 두 번 다 적자면 +/- 대신 적자 축소·확대로 적는다. "+91%"는 이익이 는 것처럼 읽힌다 */
 const change = (s: ItemSeries, b: ChartPoint, a: ChartPoint, r: number) =>
