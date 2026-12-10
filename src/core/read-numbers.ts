@@ -74,16 +74,26 @@ export function readNumbers(sheet: CellSheet, rules: BreakdownRule[] = [], reven
     return new Set(ys).size >= 2
   }
   const items: InterpretInput['items'] = []
+  let extraUnit: number | undefined // 이어 읽는 다음 표(주요 지표)의 단위 열
   for (const [r, cs] of [...rows.entries()].sort((a, b) => a[0] - b[0])) {
     if (r <= headRow[0]) continue
     if (nextHead(cs)) {
+      // 같은 자리에 같은 기간 열이 있고 행마다 단위가 적힌 다음 표(주요 지표: 거래액 십억원, 이용자 천명)는 이어 읽는다.
+      // ponytail: 단위 열 없는 다음 표(재무상태표)는 아직 안 읽는다. 보고서에 재무상태표가 나오면 그때 연다
+      const u = [...cs.entries()].find(([, t]) => t === '단위')?.[0]
+      if (u !== undefined && periodCols.every((p) => cs.get(p.col) === head.get(p.col))) {
+        extraUnit = u
+        notes.push(`${r}행부터 다음 표(${cs.get(1) ?? '이름 없음'})도 읽음: 표 칸에만 쓰고 단위는 행에 적힌 대로`)
+        continue
+      }
       notes.push(`${r}행부터는 다음 표라 읽지 않음`)
       break
     }
     const name = cs.get(1)
     if (!name || items.some((s) => s.item === name)) continue
-    const unit = unitCol ? cs.get(unitCol) : (sheetUnit ?? '백만원')
-    if (!unit || !MONEY.includes(unit)) continue // 비율·주식 수 등은 뺀다
+    const extra = extraUnit !== undefined
+    const unit = extra ? cs.get(extraUnit!) : unitCol ? cs.get(unitCol) : (sheetUnit ?? '백만원')
+    if (!unit || (extra ? unit.includes('%') : !MONEY.includes(unit))) continue // 비율·주식 수 등은 뺀다
     const periods = periodCols.map((p) => point(r, p.col, p.label))
     if (periods.some((p) => p === null)) continue
     const [y0, y1] = quarterly ? yCols.slice(-2).map((p) => point(r, p.col, p.label)) : []
@@ -92,7 +102,8 @@ export function readNumbers(sheet: CellSheet, rules: BreakdownRule[] = [], reven
       unit,
       periods: periods as ChartPoint[],
       ...(y0 && y1 ? { yoy: { before: y0, after: y1 } } : {}),
-      profit: /이익|손익/.test(name),
+      profit: !extra && /이익|손익/.test(name),
+      ...(extra ? { extra } : {}),
     })
   }
   if (!unitCol && !sheetUnit) notes.push('단위를 찾지 못해 백만원으로 봄')
@@ -119,7 +130,7 @@ export function readNumbers(sheet: CellSheet, rules: BreakdownRule[] = [], reven
     })
     return total && parts.length >= 2 ? [{ total, parts }] : []
   })
-  for (const b of sumsBelow(items)) {
+  for (const b of sumsBelow(items.filter((s) => !s.extra))) {
     if (breakdowns.some((x) => x.total === b.total)) continue
     breakdowns.push(b)
     notes.push(`${b.total} = ${b.parts.map((p) => p.item).join(' + ')}`)
