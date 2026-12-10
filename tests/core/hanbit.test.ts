@@ -67,6 +67,9 @@ describe('합성 수치 파일 (가상기업 한빛)', () => {
     const q3 = `${fixture('q3-report.source.md').replace(/^\|(---\|)+$/m, (s) => s.replaceAll('---', ' --- '))}\n끝.\n`
     const pairs = matchItems(input.items.map((s) => s.item), reportItemsFromMarkdown(q3), aliases).pairs
     const withMentioned = findPatterns({ ...input, mentioned: mentionedItems(q3, pairs) }, thresholds)
+    // 지난 보고서에 문장이 있는 영업이익·영업수익 카드를 먼저 묻고, 그 안에서는 기준을 크게 넘은 순
+    const first = withMentioned.map((c) => c.id).slice(0, withMentioned.findIndex((c) => !/:영업(이익|수익)$/.test(c.id)))
+    expect(first).toEqual(['qoq:영업이익', 'margin:영업이익', 'yoy:영업수익', 'streak:영업이익', 'qoq:영업수익']) // 기준 미만이라 문장 때문에 나온 qoq:영업수익이 마지막
     const pick = (id: string, i: number) => {
       const card = withMentioned.find((c) => c.id === id)!
       const a = wordings(card, calc).find((o) => o.id.endsWith('/A'))!

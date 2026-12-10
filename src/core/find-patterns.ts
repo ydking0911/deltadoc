@@ -52,7 +52,10 @@ export function findPatterns(input: PatternInput, t: Thresholds): Card[] {
   const found = input.items.flatMap((s) => itemPatterns(s, t, input.period ?? '분기', input.mentioned?.includes(s.item) ?? false))
   const margin = input.margin && marginPattern(input.items, input.margin, t)
   if (margin) found.push(margin)
-  return found.sort((a, b) => b.score - a.score).map((f) => f.card)
+  // 지난 보고서에 문장이 있는 항목의 카드를 먼저 묻는다. 고르지 않으면 그 문단에 지난 값이 남아 검수에서 멈추기 때문이다.
+  // 그 안과 나머지는 기준을 크게 넘은 순. 중요도를 고르는 것이 아니라 보고서에 자리가 있는지만 본다
+  const inReport = (f: Found) => (input.mentioned ?? []).includes(f.card.id.slice(f.card.id.indexOf(':') + 1)) ? 1 : 0
+  return found.sort((a, b) => inReport(b) - inReport(a) || b.score - a.score).map((f) => f.card)
 }
 
 function itemPatterns(s: ItemSeries, t: Thresholds, period: Period, mentioned: boolean): Found[] {
