@@ -57,6 +57,12 @@ export function calculate(input: InterpretInput): CalcResult[] {
       const name = `${op.item}률`
       for (const p of m) add('margin', name, p.label, p.value, '%', [p])
       for (const pair of [...consecutive(m), ...sameQuarter(m)]) add('margin-pp', name, span(pair), pair[1].value - pair[0].value, '%p', pair)
+      // 연간 이익률 (4분기 보고서의 연간 열)
+      if (rev.yoy && op.yoy && rev.yoy.before.value !== 0 && rev.yoy.after.value !== 0) {
+        const y = ([[rev.yoy.before, op.yoy.before], [rev.yoy.after, op.yoy.after]] as const).map(([r, o]): ChartPoint => ({ label: r.label, value: (o.value / r.value) * 100, sources: [...o.sources, ...r.sources] }))
+        for (const p of y) add('margin', name, p.label, p.value, '%', [p])
+        add('margin-pp', name, span([y[0]!, y[1]!]), y[1]!.value - y[0]!.value, '%p', y)
+      }
     }
   }
 

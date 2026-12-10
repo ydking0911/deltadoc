@@ -30,29 +30,30 @@ async function setup() {
 }
 
 describe('누리 (IR 형식)', () => {
-  it('실적 요약·영업비용 표: 연도 붙은 머리(3Q23·2Q24·3Q24)를 한 분기씩 밀고 YoY·QoQ 열을 채워 목표 보고서와 같다', async () => {
+  it('실적 요약·영업비용 표: 연도 붙은 머리(3Q23·2Q24·3Q24)를 한 분기씩 밀고 YoY·QoQ 열을 채우고, 4분기라 연간 열(2023 | 2024 | YoY)을 붙여 목표 보고서와 같다', async () => {
     const { calc, lines } = await setup()
     const out = blocks(applyLines(q3, lines))
     for (const title of ['## 1. 실적 요약', '## 3. 영업비용']) {
       const table = (bs: string[]) => bs[bs.indexOf(title) + (title.startsWith('## 1') ? 2 : 1)]!
-      expect(firstCols(table(out), 6)).toEqual(firstCols(table(expected), 6))
+      expect(firstCols(table(out), 9)).toEqual(firstCols(table(expected), 9))
     }
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
 
-  it('제목의 "3분기"도 바꾸고, 주요 지표 표(행마다 단위)는 적힌 단위 그대로 채워 목표 보고서와 같다', async () => {
+  it('제목("4분기 및 연간 실적", "2025년 1분기 전망")을 바꾸고, 주요 지표 표(행마다 단위)는 적힌 단위 그대로 채워 목표 보고서와 같다', async () => {
     const { calc, lines } = await setup()
-    expect(lines.find((l) => l.location === 'b0')?.after).toBe('# 가상기업 누리 2024년 4분기 실적')
+    expect(lines.find((l) => l.location === 'b0')?.after).toBe(expected[0])
+    expect(lines.find((l) => l.before === '## 6. 4분기 전망')?.after).toBe('## 6. 2025년 1분기 전망')
     const kpi = (bs: string[]) => bs.find((b) => b.startsWith('| 구분 | 단위'))!
     // 거래액은 십억원 그대로(보고서 단위 억원으로 바꾸지 않는다). QoQ 열은 "5%", "0.4%"라 1% 이상은 정수, 미만만 소수 한 자리
     expect(kpi(blocks(applyLines(q3, lines)))).toBe(kpi(expected))
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
 
-  it('한 줄 수치: YoY·QoQ, 흑자전환, 기간 이름, 매출 비중을 바꿔 목표 보고서와 같다 (연간 "│ FY24" 덧붙임은 아직)', async () => {
+  it('한 줄 수치: YoY·QoQ, 흑자전환, 기간 이름, 매출 비중을 바꾸고 연간 "│ FY24 +10% YoY"를 덧붙여 목표 보고서와 같다', async () => {
     const { calc, pairs, periods } = await setup()
     const lines = figureLines(q3, calc, pairs, periods)
-    const want = (start: string) => expected.find((b) => b.startsWith(start))!.replace(/ │ FY\d{2} [+\-]?\d+% YoY/, '')
+    const want = (start: string) => expected.find((b) => b.startsWith(start))!
     expect(lines.map((l) => l.after)).toEqual([
       want('총 매출'),
       want('4Q24 +6%'), // 커머스 부문 제목 아래
@@ -60,7 +61,7 @@ describe('누리 (IR 형식)', () => {
       want('영업이익 4Q24'),
       want('당기순이익 4Q24'),
     ])
-    expect(lines[0]!.after).toBe('총 매출 +9% YoY, +11% QoQ. 4분기 매출 비중은 커머스 65.4%, 서비스 34.6%입니다.')
+    expect(lines[0]!.after).toBe('총 매출 +9% YoY, +11% QoQ │ FY24 +10% YoY. 4분기 매출 비중은 커머스 65.4%, 서비스 34.6%입니다.')
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
 

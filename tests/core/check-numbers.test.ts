@@ -77,6 +77,11 @@ describe('numbersIn', () => {
     const [a, b] = numbersIn('(4Q 90 − 3Q 150)', ['3Q', '4Q'])
     expect([a!.signed, b!.signed]).toEqual([false, false])
   })
+
+  it('제목의 절 번호와 회계연도 이름(FY24)은 숫자로 보지 않는다', () => {
+    expect(numbersIn('## 6. 2025년 1분기 전망')).toEqual([])
+    expect(numbersIn('+6% YoY │ FY24 +5% YoY').map((n) => n.raw)).toEqual(['+6%', '+5%'])
+  })
 })
 
 describe('unmatchedNumbers', () => {

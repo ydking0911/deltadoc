@@ -15,7 +15,8 @@ const NUMBER = /([+\-−]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(%p|%|분기 연�
 
 /** 문장에서 대조할 숫자를 꺼낸다. labels는 기간 이름('3Q', '2024')이다 */
 export function numbersIn(text: string, labels: string[] = []): NumberToken[] {
-  let t = text
+  // 제목의 절 번호("## 6. 전망")와 회계연도 이름("FY24")은 숫자가 아니다
+  let t = text.replace(/^(#+\s*)\d+(?:\.\d+)*\.?\s/, '$1').replace(/\bFY\s?\d{2,4}\b/g, ' ')
   for (const l of [...labels].sort((a, b) => b.length - a.length)) {
     t = t.replace(new RegExp(`(?<![\\d,.])${escape(l)}(?![\\d,.])`, 'g'), ' ')
   }
