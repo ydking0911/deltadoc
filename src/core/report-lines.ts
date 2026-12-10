@@ -47,9 +47,12 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const shifted = next.flatMap((p, c) => (p ? [c] : []))
     const [ca, cb] = shifted.slice(-2).map((c) => next[c]!)
     // 비교 열이 보는 두 기간. YoY는 분기 자료면 지난해 같은 분기, QoQ·전분기 대비는 바로 앞 기간, 그 밖의 "대비"는 민 기간 마지막 둘
+    const sameQ = yoyOf(periods)
+    const isYoY = (h: string) => /yoy|전년\s*(동기)?\s*(대비|비)/i.test(h)
+    // 분기 자료인데 지난해 같은 분기 값이 없으면 YoY를 모른다. 전분기 대비 값을 넣지 않고 "-"로 비운다
+    const noYoY = head.map((h, c) => !next[c] && isYoY(h) && !(sameQ && periods.includes(sameQ)))
     const span = (h: string): [string, string] | undefined => {
-      const sameQ = sameQuarterLastYear(latest)
-      if (/yoy|전년\s*(동기)?\s*(대비|비)/i.test(h)) return sameQ && periods.includes(sameQ) ? [sameQ, latest] : ca && cb ? [ca, cb] : undefined
+      if (isYoY(h)) return sameQ && periods.includes(sameQ) ? [sameQ, latest] : undefined
       if (/qoq|전분기\s*(대비|비)/i.test(h)) return periods.length >= 2 ? [periods.at(-2)!, latest] : undefined
       return h.includes('대비') && ca && cb ? [ca, cb] : undefined
     }
@@ -71,7 +74,7 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
 
     // 4분기면 표 끝에 연간 열(2023 | 2024 | YoY)을 붙인다. 전년 동기 비교(YoY) 열이 있는 IR 형식 표이고, 수치 파일에 연도 값이 있고, 표에 아직 연도 열이 없을 때만.
     // 새 칸의 소수 자리·단위 글자는 같은 행의 이번 분기 칸, 증감률은 YoY 칸을 따른다
-    const yoyCol = spans.findIndex((sp) => sp !== undefined && sp[0] === sameQuarterLastYear(latest))
+    const yoyCol = spans.findIndex((sp) => sp !== undefined && sp[0] === sameQ && period(latest)?.q !== undefined)
     const addYear = years && yoyCol >= 0 && !head.some((h) => period(h)?.y !== undefined && !period(h)!.q) && body.some(({ pair }) => pair && value(`value:${pair.numbers}:${years[1]}`))
     const n = head.length
     const width = n + (addYear ? 3 : 0)
@@ -99,6 +102,10 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
       const margin = calc.some((x) => x.kind === 'margin' && x.item === pair.numbers)
       for (let c = 0; c < width; c++) {
         const cell = r[c] ?? ''
+        if (noYoY[c]) {
+          if (cell !== '-') out.push(line(`b${bi}:r${ri}:c${c}`, cell, '-', []))
+          continue
+        }
         const old = template(r, c)
         const sp = spansX[c]
         const id = nextX[c] !== undefined ? `${margin ? 'margin' : 'value'}:${pair.numbers}:${nextX[c]}` : sp ? `${margin ? 'margin-pp' : 'rate'}:${pair.numbers}:${sp[0]}→${sp[1]}` : undefined
@@ -154,19 +161,34 @@ const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:�
  * 글머리표(- …)는 bulletLines가 본다. ponytail: 지난 보고서에 이미 있는 "│ FY24" 는 아직 안 바꾼다(4분기 → 1분기 보고서). 그때 연다
  */
 export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
+  return figures(markdown, calc, pairs, periods).auto
+}
+
+/**
+ * 한 줄 수치 중 YoY를 모르는 줄(수치 파일에 지난해 같은 분기 값이 없다). 남은 YoY 숫자는 지난 값이라 사용자가 지우거나 고쳐 쓴다.
+ * 초안은 바꿀 수 있는 숫자(QoQ, FY)를 바꾼 글이다
+ */
+export function figureQuestions(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): (Omit<OldLine, 'basis'> & { basis: string[] })[] {
+  return figures(markdown, calc, pairs, periods).ask
+}
+
+function figures(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]) {
   const value = (id: string) => calc.find((c) => c.id === id)
+  const out: ChangeLine[] = []
+  const ask: (Omit<OldLine, 'basis'> & { basis: string[] })[] = []
   const [prev, latest] = [periods.at(-2), periods.at(-1)]
-  if (!prev || !latest) return []
-  const yoy = sameQuarterLastYear(latest)
+  if (!prev || !latest) return { auto: out, ask }
+  const yoy = yoyOf(periods)
   const years = annual(calc, latest)
   const bs = blocks(markdown)
-  const out: ChangeLine[] = []
   bs.forEach((b, bi) => {
     const pair = figureItem(bs, bi, pairs)
     if (!pair) return
     const basis: string[] = []
+    const unknown: string[] = []
     let after = b.replace(FIGURE, (all, old: string, gap: string, kind: string) => {
       const r = rateToken(calc, pair, old, kind === 'YoY' ? yoy : prev, latest, basis)
+      if (r === undefined && kind === 'YoY' && !known(calc, pair, yoy)) unknown.push(all)
       return r === undefined ? all : `${r}${gap}${kind}`
     })
     const end = [...after.matchAll(FIGURE)].at(-1)
@@ -188,10 +210,21 @@ export function figureLines(markdown: string, calc: CalcResult[], pairs: ItemPai
     const [a, z] = [period(prev)!, period(latest)!]
     after = after.replace(/\b([1-4])Q(\d{2})\b/g, (m) => (m === prev ? latest : m))
     if (a.q && z.q) after = after.replaceAll(`${a.q}분기`, `${z.q}분기`)
-    if (after !== b) out.push(line(`b${bi}`, b, after, basis))
+    if (unknown.length) ask.push({ location: `b${bi}`, before: b, draft: after, stale: unknown, basis })
+    else if (after !== b) out.push(line(`b${bi}`, b, after, basis))
   })
-  return out
+  return { auto: out, ask }
 }
+
+/** YoY가 보는 기간: 분기 자료는 지난해 같은 분기("4Q24" → "4Q23"), 연간 자료는 바로 앞 해. 연도 없는 분기("4Q")면 없다 */
+function yoyOf(periods: string[]): string | undefined {
+  const latest = periods.at(-1)
+  if (!latest) return undefined
+  return period(latest)?.q ? sameQuarterLastYear(latest) : periods.at(-2)
+}
+/** 그 기간에 항목 값(이익률 항목은 이익률)이 수치 파일에 있나 */
+const known = (calc: CalcResult[], pair: ItemPair, at: string | undefined) =>
+  at !== undefined && calc.some((c) => (c.kind === 'value' || c.kind === 'margin') && c.item === pair.numbers && c.period === at)
 
 /** bi번째 블록이 한 줄 수치면 그 항목. 이름은 증감률 앞에서 찾고, 없으면 바로 위 제목에서 찾는다 */
 function figureItem(bs: string[], bi: number, pairs: ItemPair[]): ItemPair | undefined {
@@ -237,12 +270,12 @@ const MONEY = '조원|십억원|억원|백만원|천원|원'
  * ask: 설명이 섞인 줄은 지난 분기 원인이라 코드가 고치지 않고 사용자에게 묻는다. 초안은 방향이 적힌 줄("(YoY) 구독 +17%, …")의
  * 항목 바로 뒤 증감률만 바꾼 것이다. 금액은 바꾸지 않는다("제외 시 영업이익 83억원"을 이번 영업이익으로 바꾸면 뜻이 틀린다).
  */
-export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): { auto: ChangeLine[]; ask: Omit<OldLine, 'basis'>[] } {
+export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): { auto: ChangeLine[]; ask: (Omit<OldLine, 'basis'> & { basis: string[] })[] } {
   const auto: ChangeLine[] = []
-  const ask: Omit<OldLine, 'basis'>[] = []
+  const ask: (Omit<OldLine, 'basis'> & { basis: string[] })[] = []
   const [prev, latest] = [periods.at(-2), periods.at(-1)]
   if (!prev || !latest || !pairs.length) return { auto, ask }
-  const yoy = sameQuarterLastYear(latest)
+  const yoy = yoyOf(periods)
   const value = (id: string) => calc.find((c) => c.id === id)
   const NAME = pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|')
   const byName = (n: string) => pairs.find((p) => p.report === n)!
@@ -252,13 +285,17 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   // 바꾼 자리를 뺀 글(rest)도 돌려준다. 남은 지난 값은 rest에서 찾는다 (바꾼 값이 우연히 지난 값과 같아도 걸리지 않게)
   const refresh = (text: string, full: boolean) => {
     const basis: string[] = []
+    const unknown: string[] = [] // 지난해 같은 분기 값이 없어 못 바꾼 YoY 숫자. 지난 값이다
     let rest = text
     const dir = /\((YoY|QoQ)\)/.exec(text)?.[1]
     const from = dir === 'YoY' ? yoy : dir === 'QoQ' ? prev : undefined
     let after = text.replace(new RegExp(`(${NAME})(\\s+)([+\\-−]?\\d[\\d,]*(?:\\.\\d+)?)(%(?:pt|p)?|${MONEY})?`, 'g'), (m, name: string, sp: string, num: string, unit = '') => {
       const p = byName(name)
       let to: string | undefined
-      if (/^[+\-−]/.test(num) && unit.startsWith('%')) to = rateToken(calc, p, num + unit, from, latest, basis)
+      if (/^[+\-−]/.test(num) && unit.startsWith('%')) {
+        to = rateToken(calc, p, num + unit, from, latest, basis)
+        if (to === undefined && dir === 'YoY' && !known(calc, p, yoy)) unknown.push(num + unit)
+      }
       else if (full && unit === '%') {
         const v = value(`margin:${p.numbers}:${latest}`)
         if (v) (basis.push(v.id), (to = format(v.value, num, '%')))
@@ -275,11 +312,12 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
       after = after.replace(FIGURE, (all, tok: string, gap: string, kind: string, at: number, s: string) => {
         const name = [...s.slice(0, at).matchAll(new RegExp(NAME, 'g'))].at(-1)?.[0]
         const r = name && rateToken(calc, byName(name), tok, kind === 'YoY' ? yoy : prev, latest, basis)
+        if (!r && name && kind === 'YoY' && !known(calc, byName(name), yoy)) unknown.push(all)
         if (!r) return all
         rest = rest.replace(all, '')
         return `${r}${gap}${kind}`
       })
-    return { after, basis, rest }
+    return { after, basis, rest, unknown }
   }
   // 항목 이름·숫자·YoY 같은 표기를 빼고 글자가 남으면 설명이 있는 줄이다
   const plain = (t: string) =>
@@ -296,11 +334,12 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
     b.split('\n').forEach((before, k) => {
       const location = `b${bi}:l${k}`
       const full = refresh(before, true)
-      if (plain(before) && !staleIn(full.rest).length) {
+      if (plain(before) && !staleIn(full.rest).length && !full.unknown.length) {
         if (full.after !== before) auto.push(line(location, before, full.after, full.basis))
         return
       }
-      ask.push({ location, before, draft: refresh(before, false).after, stale: [...new Set(staleIn(before))] })
+      const draft = refresh(before, false)
+      ask.push({ location, before, draft: draft.after, stale: [...new Set([...staleIn(before), ...draft.unknown, ...full.unknown])], basis: draft.basis })
     })
   })
   return { auto, ask }

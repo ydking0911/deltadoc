@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, compareReports, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, compareReports, figureLines, figureQuestions, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -157,5 +157,37 @@ describe('compareReports (9단계 결과 확인)', () => {
     ])
     expect(compareReports(md, '# 제목\n')).toHaveLength(2)
     expect(compareReports(md, `${md}\n덧붙은 문단\n`)).toEqual(['4번째 블록: 기대하지 않은 글 "덧붙은 문단"'])
+  })
+})
+
+describe('지난해 같은 분기 값이 없을 때 (카카오처럼 한 해 분기만)', () => {
+  const pt = (label: string, value: number) => ({ label, value, sources: [{ file: 'numbers' as const, at: `손익!${label}`, text: String(value) }] })
+  const yearOnly: InterpretInput = {
+    items: [{ ...item('영업수익', [2_003, 1_919, 1_953]), yoy: { before: pt('2023', 7_557), after: pt('2024', 7_864) } }],
+  }
+  const c = calculate(yearOnly)
+  const md = [
+    '# 가상 2024년 3분기 실적',
+    '영업수익 +7% YoY, -4.2% QoQ',
+    '- (YoY) 영업수익 +7%, 광고 회복',
+    '| 항목 | 2Q | 3Q | YoY | QoQ |\n|---|---|---|---|---|\n| 영업수익 | 2,003 | 1,919 | 7% | -4% |',
+  ].join('\n\n')
+  const ps = matchItems(['영업수익'], reportItemsFromMarkdown(md)).pairs
+
+  it('표의 YoY 칸은 전분기 대비 값을 넣지 않고 "-"로 비운다', () => {
+    const row = blocks(applyLines(md, tableLines(md, c, ps, periods))).at(-1)!.split('\n')[2]
+    expect(row).toBe('| 영업수익 | 1,919 | 1,953 | - | +2% |')
+  })
+
+  it('한 줄 수치·글머리표는 자동으로 넣지 않고 묻는다. 남은 YoY는 지난 값이라 그대로 두기가 없고, 그대로 쓰면 검수에 걸린다', () => {
+    expect(figureLines(md, c, ps, periods)).toEqual([])
+    const [fig] = figureQuestions(md, c, ps, periods)
+    expect(fig).toMatchObject({ location: 'b1', draft: '영업수익 +7% YoY, +1.8% QoQ │ FY24 +4% YoY', stale: ['+7% YoY'] })
+    const bullet = bulletLines(md, c, ps, periods).ask.find((a) => a.location === 'b2:l0')!
+    expect(bullet.stale).toEqual(['+7%'])
+    // 초안 그대로 쓰면 "+7%"가 근거에 없다
+    const kept = { location: 'b1', before: fig!.before, after: fig!.draft, basis: fig!.basis, choiceIds: ['q'] }
+    expect(reviewNumbers([kept], c)).toEqual(['b1: 근거에 없는 숫자 "+7%"'])
+    expect(reviewNumbers([{ ...kept, after: '영업수익 +1.8% QoQ │ FY24 +4% YoY' }], c)).toEqual([])
   })
 })

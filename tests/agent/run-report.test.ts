@@ -222,6 +222,25 @@ describe('runReport', () => {
     ])
   })
 
+  it('지난 값으로 짚은 글자("+2% YoY")가 고쳐 쓴 글에 남으면 숫자 검수를 통과해도 다시 묻는다', async () => {
+    const asked: LineRequest[] = []
+    let patched: ChangeLine[] = []
+    const deps = fakeDeps(
+      {
+        oldLines: () => [{ location: 'b1', before: '매출 +2% YoY, -4.2% QoQ', draft: '매출 +2% YoY, +1.8% QoQ', stale: ['+2% YoY'], basis: [] }],
+        patch: async (l) => ((patched = l), 'out.hwpx'),
+      },
+      (r) => {
+        if (r.kind !== 'line') return defaultAnswer(r)
+        asked.push(r)
+        return { requestId: r.id, write: r.problems.length ? '매출 +1.8% QoQ' : r.draft }
+      },
+    )
+    expect((await run(deps)).output).toBe('out.hwpx')
+    expect(asked.map((r) => r.problems)).toEqual([[], ['b1: 지난 값 "+2% YoY"가 남아 있다']])
+    expect(patched.find((l) => l.location === 'b1')?.after).toBe('매출 +1.8% QoQ') // 글머리표가 아닌 문단은 표시를 붙이지 않는다
+  })
+
   it('지난 줄 질문은 비워 둘(skip) 수 없다', async () => {
     let first = true
     const asked: LineRequest[] = []

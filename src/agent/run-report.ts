@@ -165,7 +165,9 @@ export async function runReport<L extends { rows: string[] }, M, C>(
         if (pickOf(answer) === 'keep') break
         const after = 'write' in answer ? sameMark(old.before, answer.write) : ''
         const l: ChangeLine = { location: old.location, before: old.before, after, basis: old.basis, choiceIds: [id] }
-        problems = deps.review([l]).filter((p) => p.startsWith(`${l.location}:`))
+        // 지난 값으로 짚은 글자가 그대로 남았으면 다시 묻는다. 숫자 대조만으로는 우연히 같은 이번 값(+1.8% → "+2%")에 통과한다
+        const left = old.stale.filter((t) => new RegExp(`(?<![\\d.,])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\d])`).test(after))
+        problems = [...left.map((t) => `${l.location}: 지난 값 "${t}"가 남아 있다`), ...deps.review([l]).filter((p) => p.startsWith(`${l.location}:`))]
         draft = after || old.draft
         if (problems.length === 0) {
           rewritten.push(l)
