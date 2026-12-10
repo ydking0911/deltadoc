@@ -1,4 +1,4 @@
-// data/ 의 실제 공시 수치(커밋 안 함)를 core 규칙의 입력으로 바꾼다. 미리보기와 확인용.
+// data/ 의 실제 공시 수치(커밋 안 함)와 합성 수치 파일을 core 규칙의 입력으로 바꾼다. 미리보기와 확인용.
 // ponytail: 파일마다 시트 배치(항목 열, 기간 열)를 여기 손으로 적는다. 항목 맞추기(2단계)가 생기면 그 결과로 바꾼다.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -38,9 +38,8 @@ function helpers(sheet: Sheet) {
   return { at, point, rowOf }
 }
 
-/** 카카오 2024 연결재무제표. 손익계산서 블록: B 2023, C 2024, F~I 2024 1~4Q */
-export async function kakao(): Promise<RealData> {
-  const file = path.join(root, 'data/카카오/통계자료/2024_연결재무제표_kakao_c.xlsx')
+/** 카카오 배치의 손익계산서: A 항목, B 2023, C 2024, F~I 2024 1~4Q. 영업수익부터 당기순이익(손실)까지 */
+async function quarterly(file: string) {
   const [sheet] = await readCells(file)
   if (!sheet) fail(`시트가 없습니다: ${file}`)
   const { point, rowOf } = helpers(sheet)
@@ -56,6 +55,13 @@ export async function kakao(): Promise<RealData> {
       const name = c.text.trim()
       return [{ item: name, unit: '백만원', periods: periods as ChartPoint[], ...(y0 && y1 ? { yoy: { before: y0, after: y1 } } : {}), profit: name.includes('이익') }]
     })
+  return { sheet, items }
+}
+
+/** 카카오 2024 연결재무제표 */
+export async function kakao(): Promise<RealData> {
+  const file = path.join(root, 'data/카카오/통계자료/2024_연결재무제표_kakao_c.xlsx')
+  const { sheet, items } = await quarterly(file)
   return {
     file: path.basename(file),
     sheet,
@@ -76,6 +82,26 @@ export async function kakao(): Promise<RealData> {
             { item: '지분법손실', sign: -1 },
           ],
         },
+        { total: '당기순이익(손실)', parts: [{ item: '법인세비용차감전순이익', sign: 1 }, { item: '법인세비용', sign: -1 }] },
+      ],
+    },
+  }
+}
+
+/** 합성 수치 파일 (가상기업 한빛, fixtures/numbers/hanbit.xlsx). 카카오와 같은 배치. 저장소에 있으므로 테스트도 쓴다 */
+export async function hanbit(): Promise<RealData> {
+  const file = path.join(root, 'fixtures/numbers/hanbit.xlsx')
+  const { sheet, items } = await quarterly(file)
+  return {
+    file: path.basename(file),
+    sheet,
+    input: {
+      items,
+      margin: { revenue: '영업수익', profit: '영업이익' },
+      breakdowns: [
+        { total: '영업이익', parts: [{ item: '영업수익', sign: 1 }, { item: '영업비용', sign: -1 }] },
+        { total: '영업비용', parts: [{ item: '인건비', sign: 1 }, { item: '마케팅비', sign: 1 }, { item: '기타영업비용', sign: 1 }] },
+        { total: '법인세비용차감전순이익', parts: [{ item: '영업이익', sign: 1 }, { item: '기타수익', sign: 1 }, { item: '기타비용', sign: -1 }] },
         { total: '당기순이익(손실)', parts: [{ item: '법인세비용차감전순이익', sign: 1 }, { item: '법인세비용', sign: -1 }] },
       ],
     },
