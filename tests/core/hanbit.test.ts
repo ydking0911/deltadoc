@@ -49,10 +49,10 @@ describe('합성 수치 파일 (가상기업 한빛)', () => {
   it('코드 해석이 손으로 셈한 기여도와 같다', () => {
     const options = interpret(cards, input)
     const label = (id: string) => options[id]!.map((o) => o.label).join(' / ')
-    expect(label('qoq:영업이익')).toContain('영업이익 -14,400 중 가장 큰 요인은 영업비용 증가(-23,800). 영업수익 증가(+9,400)가 일부를 상쇄했다')
+    expect(label('qoq:영업이익')).toContain('영업이익 -14,400 중 가장 큰 요인은 영업비용 증가(-23,800)입니다. 영업수익 증가(+9,400)가 일부를 상쇄했습니다.')
     expect(label('sign-flip:법인세비용차감전순이익')).toContain('가장 큰 요인은 기타비용 증가(-41,000)')
     expect(label('sign-flip:당기순이익(손실)')).toContain('가장 큰 요인은 법인세비용차감전순이익 감소(-55,900)')
-    expect(label('margin:영업이익')).toContain('7.2% → 4.4%')
+    expect(label('margin:영업이익')).toContain('7.2%에서 4.4%로')
   })
 
   it('모든 그래프 점과 해석의 출처가 원본 셀 글자와 같다', () => {

@@ -73,8 +73,8 @@ function contribution(s: ItemSeries, input: InterpretInput, byName: Map<string, 
   const offsets = ps.filter((p) => Math.sign(p.c) === -Math.sign(d))
   const head = `${s.item} ${signedNum(d)} 중 가장 큰 요인은 ${main.name}(${signedNum(main.c)})`
   const label = offsets.length
-    ? `${head}. ${offsets.map((o) => `${o.name}(${signedNum(o.c)})`).join(', ')}가 일부를 상쇄했다`
-    : `${head}로, 전체 변화의 ${Math.round((main.c / d) * 100)}%다`
+    ? `${head}입니다. ${offsets.map((o) => `${o.name}(${signedNum(o.c)})`).join(', ')}가 일부를 상쇄했습니다.`
+    : `${head}로, 전체 변화의 ${Math.round((main.c / d) * 100)}%입니다.`
   const chart = chooseChart({
     pattern: 'contribution',
     item: `${s.item} ${total[0].label} → ${total[1].label}`,
@@ -110,7 +110,7 @@ function marginSplit(s: ItemSeries, input: InterpretInput, byName: Map<string, I
   const m1 = (pp[1].value / rp[1].value) * 100
   // 비용이 수익보다 빨리 늘면(덜 줄면) 이익률이 떨어진다. 실제 이익률 방향과 다르면 말하지 않는다
   if (rc === rr || (rc > rr) !== (m1 < m0)) return null
-  const label = `${rev.item} ${signedPct(rr)}, ${cost.item} ${signedPct(rc)}. 비용 증감률이 수익 증감률보다 ${rc > rr ? '높아' : '낮아'} 이익률이 ${m0.toFixed(1)}% → ${m1.toFixed(1)}%로 ${m1 < m0 ? '낮아' : '높아'}졌다`
+  const label = `${rev.item} ${signedPct(rr)}, ${cost.item} ${signedPct(rc)}로 비용 증감률이 수익 증감률보다 ${rc > rr ? '높아' : '낮아'} 이익률이 ${m0.toFixed(1)}%에서 ${m1.toFixed(1)}%로 ${m1 < m0 ? '낮아' : '높아'}졌습니다.`
   const chart: ChartSpec = {
     kind: 'bar-compare',
     title: `${pp[0].label} → ${pp[1].label} 증감률`,
@@ -145,8 +145,8 @@ function season(s: ItemSeries) {
   const lastRate = rate(ly[i - 1]!.value, ly[i]!.value)
   const was = `지난해 같은 분기(${ly[i - 1]!.label} → ${ly[i]!.label})는 ${lastRate === null ? dir(then) : signedPct(lastRate)}`
   const label = now === then
-    ? `${q[i]!.label} ${dir(now)}는 지난해와 같은 흐름이다. ${was}`
-    : `${q[i]!.label} ${dir(now)}는 지난해와 다른 흐름이다. ${was}`
+    ? `${q[i]!.label} ${dir(now)}는 지난해와 같은 흐름입니다. ${was}였습니다.`
+    : `${q[i]!.label} ${dir(now)}는 지난해와 다른 흐름입니다. ${was}였습니다.`
   const chart = chooseChart({ pattern: 'season', item: s.item, unit: s.unit, thisYear: q, lastYear: ly })
   const basis = lastRate === null ? [] : [calcId('rate', s.item, `${ly[i - 1]!.label}→${ly[i]!.label}`)]
   return { kind: 'season', label, sources: [q[i - 1]!, q[i]!, ly[i - 1]!, ly[i]!].flatMap((p) => p.sources), chart, basis }
