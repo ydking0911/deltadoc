@@ -11,6 +11,7 @@ import type {
   Question,
   Selection,
 } from '../shared/choices'
+import { mergeLines } from '../core/report-lines.ts'
 
 export interface SourceOptions {
   cause: Option[]
@@ -147,7 +148,8 @@ export async function runReport<L extends { rows: string[] }, M, C>(
 
     enter('changes')
     const table = deps.tableLines(calc)
-    let lines = [...table, ...approved]
+    // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다
+    let lines = mergeLines([...table, ...approved])
     const allowed = new Set(chosen.flatMap((c) => c.ids))
 
     enter('review')
@@ -158,7 +160,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       emit({ type: 'review-failed', step, attempt, problems })
       if (attempt >= MAX_REVIEW) throw new AgentStop('REVIEW_FAILED', '검수를 통과하지 못했습니다', problems.join('\n'))
       const recomposed = await Promise.all(chosen.map((c) => deps.compose(c.selection, c.ids, attempt + 1)))
-      lines = [...table, ...recomposed.flat()]
+      lines = mergeLines([...table, ...recomposed.flat()])
     }
 
     for (let attempt = 1; ; attempt++) {
