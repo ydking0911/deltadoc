@@ -3,8 +3,8 @@
 import { StrictMode, useCallback, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { blocks } from '../src/core/report-lines'
-import { loadNumbers, sample, type Numbers } from './load'
-import { exampleMemo, type Loaded, type RunOutput } from './run'
+import { loadNumbers, samples, type Numbers } from './load'
+import type { Loaded, RunOutput } from './run'
 import { Work } from './work'
 
 type Finish = Parameters<Parameters<typeof Work>[0]['onFinish']>[0]
@@ -81,17 +81,20 @@ function Input(p: { numbers: Numbers | null; report: { name: string; text: strin
       </label>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <button style={btn(true)} disabled={!p.numbers || !p.report} onClick={p.onStart}>시작</button>
-        <button
-          style={btn()}
-          onClick={async () => {
-            p.setNumbers(await sample.numbers())
-            p.setReport(sample.report)
-            p.setMemo(exampleMemo)
-          }}
-        >
-          샘플 넣기 (합성 회사 한빛)
-        </button>
-        <span style={{ fontSize: 12, color: ink2 }}>샘플의 원인·전망 후보는 저장해 둔 예시 AI 응답입니다</span>
+        {samples.map((s) => (
+          <button
+            key={s.label}
+            style={btn()}
+            onClick={async () => {
+              p.setNumbers(await s.numbers())
+              p.setReport(s.report)
+              p.setMemo(s.memo)
+            }}
+          >
+            샘플: {s.label}
+          </button>
+        ))}
+        <span style={{ fontSize: 12, color: ink2 }}>한빛의 원인·전망 후보는 저장해 둔 예시 AI 응답입니다</span>
       </div>
     </main>
   )
