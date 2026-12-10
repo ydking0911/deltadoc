@@ -1,4 +1,4 @@
-// ChartSpec → ECharts 설정. 색과 선 굵기는 dataviz 기준(밝은 화면)을 따른다:
+// ChartSpec → ECharts 설정. 색과 선 굵기는 dataviz 기준을 따른다 (밝은 화면 COLORS, 어두운 화면 DARK):
 // 막대 24px 이하·끝 4px 둥글게, 선 2px, 점 8px + 2px 흰 테두리, 실선 머리카락 격자, 글자는 글자 색.
 // 축 하나에 두 척도를 겹치지 않는다. 이익률(bar-line)은 위·아래 두 칸으로 나눈다.
 import type { EChartsOption } from 'echarts'
@@ -15,6 +15,24 @@ export const COLORS = {
   grid: '#e7e7e7',
   axis: '#c2c2c2',
   surface: '#ffffff',
+  boxFill: '#cce3fd',
+  tooltip: {} as Record<string, unknown>,
+}
+export type Palette = typeof COLORS
+
+/** 어두운 화면(앱)용. 바탕이 어두워 색을 한 단계 밝게 쓴다 */
+export const DARK: Palette = {
+  categorical: ['#5b9dff', '#ff8a4c', '#2dd4a7', '#f5b942', '#f28db8', '#4ade80', '#6ad0e6', '#ff6b6b'],
+  up: '#5b9dff',
+  down: '#ff6b6b',
+  total: '#8b93a3',
+  ink: '#ececee',
+  ink2: '#a3a6ae',
+  grid: '#25272c',
+  axis: '#3d4149',
+  surface: '#18191c',
+  boxFill: 'rgba(91, 157, 255, 0.22)',
+  tooltip: { backgroundColor: '#212327', borderColor: '#34373e', textStyle: { color: '#ececee', fontSize: 12 } },
 }
 
 /** 클릭한 칸의 원본 위치를 되찾기 위한 표시. [계열, 점]. 박스플롯은 상자 하나가 모든 점이다 */
@@ -39,12 +57,26 @@ export function formatValue(value: number, unit: string): string {
 
 const compact = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 })
 const short = (v: number, unit: string) => (unit === '%' ? `${v.toFixed(1)}%` : compact.format(v))
-const text = { color: COLORS.ink2, fontSize: 11, fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' }
+const barStyle = (value: number, color: string) => ({
+  color,
+  borderRadius: value < 0 ? [0, 0, 4, 4] : [4, 4, 0, 0], // 기준선 쪽은 각지게, 끝은 둥글게
+})
+const items = (points: ChartPoint[], s: number, style?: (p: ChartPoint) => Record<string, unknown>): Item[] =>
+  points.map((p, i) => ({ value: p.value, name: p.label, ref: [s, i], ...(style ? { itemStyle: style(p) } : {}) }))
+
+/** c: 색 묶음. 기본은 밝은 화면용이다 */
+export function toEChartsOption(spec: ChartSpec, c: Palette = COLORS): EChartsOption {
+  const option = build(spec, c)
+  return option.tooltip ? { ...option, tooltip: { ...c.tooltip, ...(option.tooltip as object) } } : option
+}
+
+function build(spec: ChartSpec, c: Palette): EChartsOption {
+const text = { color: c.ink2, fontSize: 11, fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' }
 const categoryAxis = (labels: string[], gridIndex = 0, show = true) => ({
   type: 'category' as const,
   gridIndex,
   data: labels,
-  axisLine: { lineStyle: { color: COLORS.axis } },
+  axisLine: { lineStyle: { color: c.axis } },
   axisTick: { show: false },
   // 이름을 건너뛰지 않고 모두 보인다. 긴 이름은 마지막 띄어쓰기에서 줄을 바꾼다 (영업비용\n증가)
   axisLabel: { ...text, show, interval: 0, formatter: (v: string) => (v.length > 6 ? v.replace(/ (?=\S+$)/, '\n') : v) },
@@ -54,26 +86,18 @@ const valueAxis = (unit: string, gridIndex = 0, splitNumber?: number) => ({
   gridIndex,
   splitNumber,
   axisLabel: { ...text, formatter: (v: number) => (unit === '%' ? `${v}%` : compact.format(v)) },
-  splitLine: { lineStyle: { color: COLORS.grid, width: 1, type: 'solid' as const } },
-})
-const barStyle = (value: number, color: string) => ({
-  color,
-  borderRadius: value < 0 ? [0, 0, 4, 4] : [4, 4, 0, 0], // 기준선 쪽은 각지게, 끝은 둥글게
+  splitLine: { lineStyle: { color: c.grid, width: 1, type: 'solid' as const } },
 })
 const lineSeries = (name: string, data: Item[], color: string, extra: Record<string, unknown> = {}) => ({
   type: 'line' as const,
   name,
   data,
   lineStyle: { width: 2, color, cap: 'round' as const, join: 'round' as const },
-  itemStyle: { color, borderColor: COLORS.surface, borderWidth: 2 },
+  itemStyle: { color, borderColor: c.surface, borderWidth: 2 },
   symbol: 'circle',
   symbolSize: 8,
   ...extra,
 })
-const items = (points: ChartPoint[], s: number, style?: (p: ChartPoint) => Record<string, unknown>): Item[] =>
-  points.map((p, i) => ({ value: p.value, name: p.label, ref: [s, i], ...(style ? { itemStyle: style(p) } : {}) }))
-
-export function toEChartsOption(spec: ChartSpec): EChartsOption {
   const base: EChartsOption = {
     animationDuration: 600,
     textStyle: text,
@@ -85,7 +109,7 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
   const labels = first.points.map((p) => p.label)
   const tooltip = (trigger: 'item' | 'axis') => ({
     trigger,
-    ...(trigger === 'axis' ? { axisPointer: { type: 'line' as const, lineStyle: { color: COLORS.axis } } } : {}),
+    ...(trigger === 'axis' ? { axisPointer: { type: 'line' as const, lineStyle: { color: c.axis } } } : {}),
     valueFormatter: (v: unknown) => (typeof v === 'number' ? formatValue(v, unit) : String(v)),
   })
 
@@ -103,13 +127,13 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
             type: 'bar',
             name: first.name,
             barMaxWidth: 24,
-            data: items(first.points, 0, (p) => barStyle(p.value, p.value < 0 ? COLORS.down : COLORS.up)),
+            data: items(first.points, 0, (p) => barStyle(p.value, p.value < 0 ? c.down : c.up)),
             // 막대 2개 비교는 두 값을 직접 적고, 그 밖에는 마지막 값만 적는다
             label: {
               show: true,
               position: 'top',
               ...text,
-              color: COLORS.ink,
+              color: c.ink,
               formatter: (p: { dataIndex: number; value: unknown }) =>
                 spec.kind === 'bar-compare' || p.dataIndex === labels.length - 1 ? short(Number(p.value), unit) : '',
             },
@@ -128,8 +152,8 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
         xAxis: categoryAxis(labels),
         yAxis: valueAxis(unit),
         series: spec.series.map((s, si) =>
-          lineSeries(s.name, items(s.points, si), COLORS.categorical[si]!, {
-            endLabel: { show: true, ...text, color: COLORS.ink, formatter: (p: { value: unknown }) => compact.format(Number(p.value)) },
+          lineSeries(s.name, items(s.points, si), c.categorical[si]!, {
+            endLabel: { show: true, ...text, color: c.ink, formatter: (p: { value: unknown }) => compact.format(Number(p.value)) },
           }),
         ),
       }
@@ -159,14 +183,14 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
             xAxisIndex: 0,
             yAxisIndex: 0,
             barMaxWidth: 24,
-            data: items(t.points, top, (p) => barStyle(p.value, COLORS.up)),
+            data: items(t.points, top, (p) => barStyle(p.value, c.up)),
             tooltip: { valueFormatter: (v: unknown) => formatValue(Number(v), t.unit) },
           },
-          lineSeries(b.name, items(b.points, bottom), COLORS.categorical[1]!, {
+          lineSeries(b.name, items(b.points, bottom), c.categorical[1]!, {
             xAxisIndex: 1,
             yAxisIndex: 1,
             tooltip: { valueFormatter: (v: unknown) => formatValue(Number(v), '%') },
-            endLabel: { show: true, ...text, color: COLORS.ink, formatter: (p: { value: unknown }) => `${Number(p.value).toFixed(1)}%` },
+            endLabel: { show: true, ...text, color: c.ink, formatter: (p: { value: unknown }) => `${Number(p.value).toFixed(1)}%` },
           }),
         ],
       }
@@ -188,7 +212,7 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
           baseData.push(p.value < 0 ? running + p.value : running)
           running += p.value
         }
-        const color = total ? COLORS.total : p.value < 0 ? COLORS.down : COLORS.up
+        const color = total ? c.total : p.value < 0 ? c.down : c.up
         shown.push({ value: Math.abs(p.value), name: p.label, ref: [0, i], itemStyle: { color, borderRadius: 4 } })
       })
       return {
@@ -216,7 +240,7 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
               show: true,
               position: 'top',
               ...text,
-              color: COLORS.ink,
+              color: c.ink,
               formatter: (p: { dataIndex: number }) => {
                 const v = pts[p.dataIndex]!.value
                 const totalBar = p.dataIndex === 0 || p.dataIndex === last
@@ -238,14 +262,14 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
             radius: ['0%', '48%'], // 좁은 옆 칸에서도 바깥 이름표가 잘리지 않게
             center: ['50%', '54%'],
             percentPrecision: 1,
-            itemStyle: { borderColor: COLORS.surface, borderWidth: 2 },
-            label: { ...text, color: COLORS.ink, formatter: '{b}\n{d}%', overflow: 'none' }, // 이름과 비율을 직접 적는다
-            labelLine: { lineStyle: { color: COLORS.axis } },
+            itemStyle: { borderColor: c.surface, borderWidth: 2 },
+            label: { ...text, color: c.ink, formatter: '{b}\n{d}%', overflow: 'none' }, // 이름과 비율을 직접 적는다
+            labelLine: { lineStyle: { color: c.axis } },
             data: first.points.map((p, i) => ({
               value: p.value,
               name: p.label,
               ref: [0, i] as Ref,
-              itemStyle: { color: COLORS.categorical[i] },
+              itemStyle: { color: c.categorical[i] },
             })),
           },
         ],
@@ -265,7 +289,7 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
           stack: 'share',
           name: p.label,
           barMaxWidth: 28,
-          itemStyle: { color: COLORS.categorical[i], borderColor: COLORS.surface, borderWidth: 2 },
+          itemStyle: { color: c.categorical[i], borderColor: c.surface, borderWidth: 2 },
           data: [{ value: (p.value / sum) * 100, ref: [0, i] as Ref }],
         })),
       }
@@ -285,7 +309,7 @@ export function toEChartsOption(spec: ChartSpec): EChartsOption {
         series: [
           {
             type: 'boxplot',
-            itemStyle: { color: '#cce3fd', borderColor: COLORS.up, borderWidth: 2 },
+            itemStyle: { color: c.boxFill, borderColor: c.up, borderWidth: 2 },
             data: [[v[0]!, q(0.25), q(0.5), q(0.75), v[v.length - 1]!]],
           },
         ],
