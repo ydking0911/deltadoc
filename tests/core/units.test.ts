@@ -42,7 +42,7 @@ describe('units', () => {
     const lines = mergeLines([...tableLines(q3, calc, pairs, ['1Q', '2Q', '3Q', '4Q']), pick('qoq:영업수익', 0), pick('qoq:영업이익', 1)])
     const out = blocks(applyLines(q3, lines))
     expect(out[1]).toBe(
-      '| 항목 | 3분기 | 4분기 | 전분기 대비 |\n| --- | --- | --- | --- |\n| 영업수익 | 5,201 | 5,295 | +1.8% |\n| 영업이익 | 377 | 233 | -38.2% |\n| 당기순이익 | 310 | -172 | 적자 전환 |',
+      '| 항목 | 3분기 | 4분기 | 전분기 대비 |\n| --- | --- | --- | --- |\n| 영업수익 | 5,201 | 5,295 | +1.8% |\n| 영업이익 | 377 | 233 | -38.2% |\n| 당기순이익 | 310 | -172 | 적자전환 |',
     )
     expect(out.slice(3)).toEqual(['영업수익은 전분기 대비 1.8% 증가한 5,295억원입니다.', '영업이익은 전분기 대비 38.2% 감소한 233억원입니다.'])
     expect(reviewNumbers(lines, calc)).toEqual([])
