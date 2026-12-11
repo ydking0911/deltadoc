@@ -343,7 +343,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
 
 function OptionButton({ option: o, n, computed, onPick, onFocus }: { option: Option; n: number; computed: boolean; onPick: () => void; onFocus: (s: SourceRef[]) => void }) {
   const quotes = (o.sources ?? []).filter((x) => x.file !== 'numbers')
-  const tag = o.ai ? <span className="tag" style={tint('var(--warn)')}>AI 후보 · 저장해 둔 예시 응답</span> : computed && o.id.includes('/') ? <span className="tag" style={tint('var(--blue)')}>코드 계산</span> : null
+  const tag = o.ai ? <span className="tag" style={tint('var(--warn)')}>AI 후보</span> : computed && o.id.includes('/') ? <span className="tag" style={tint('var(--blue)')}>코드 계산</span> : null
   return (
     <button className="opt" data-act="option" onClick={onPick} onMouseEnter={() => o.sources?.length && onFocus(o.sources)}>
       <span className="kbd">{n}</span>
