@@ -37,7 +37,7 @@ const DOING: Partial<Record<StepName, string>> = {
   verify: '저장한 결과를 다시 읽어 대조하고 있습니다',
 }
 
-type Answer = { pick: string } | { write: string } | { skip: true }
+type Answer = { pick: string } | { picks: string[] } | { write: string } | { skip: true }
 
 interface State {
   step: StepName
@@ -53,7 +53,7 @@ interface State {
 }
 const init: State = { step: 'read', cursors: {}, last: '', visited: {}, cards: [], decided: {}, request: null, approved: [], problems: [], plan: null }
 
-function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[] } | { type: 'answered'; card?: string; include?: boolean }): State {
+function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[] } | { type: 'answered'; decided?: Record<string, boolean> }): State {
   switch (e.type) {
     case 'step':
       return { ...s, step: e.step }
@@ -68,7 +68,7 @@ function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[
     case 'wait':
       return { ...s, request: e.request, cursors: { ...s.cursors, me: 'side:question' } }
     case 'answered':
-      return { ...s, request: null, decided: e.card ? { ...s.decided, [e.card]: !!e.include } : s.decided }
+      return { ...s, request: null, decided: { ...s.decided, ...e.decided } }
     case 'approved':
       return { ...s, approved: [...s.approved, ...e.lines] }
     case 'review-failed':
@@ -121,7 +121,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
       const r = s.request
       if (!r) return
       if (r.kind === 'apply' && 'pick' in a && a.pick === 'yes') dispatch({ type: 'approved', lines: r.lines })
-      dispatch(r.kind === 'include' && 'pick' in a ? { type: 'answered', card: r.card.id, include: a.pick === 'yes' } : { type: 'answered' })
+      dispatch(r.kind === 'data' && 'picks' in a ? { type: 'answered', decided: Object.fromEntries(r.cards.map((c) => [c.id, a.picks.includes(c.id)])) } : { type: 'answered' })
       run.current?.answer({ requestId: r.id, ...a })
     },
     [s.request],
@@ -136,7 +136,8 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
   const pendingAt = useMemo(() => new Set(pending.map((l) => l.location)), [s.request]) // eslint-disable-line react-hooks/exhaustive-deps
   const shown = mergeLines([...(calc?.table ?? []), ...s.approved, ...pending])
   const checked = ORDER.indexOf(s.step) >= ORDER.indexOf('patch')
-  const asked = s.request && ('card' in s.request ? s.request.card.id : s.request.cardId)
+  const askedIds = !s.request ? [] : s.request.kind === 'data' ? s.request.cards.map((c) => c.id) : s.request.kind === 'view' ? s.request.cardIds : [s.request.cardId]
+  const asked = askedIds[0]
   const askedAt = s.cards.findIndex((c) => c.id === asked)
   const settled = Object.keys(s.decided).length
 
@@ -210,9 +211,9 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
                     </li>
                   ),
                   ...g.cards.map(({ card: c, reason }) => {
-                    const state = c.id === asked ? 'now' : c.id in s.decided ? (s.decided[c.id] ? 'in' : 'out') : g.skipped ? 'out' : 'wait'
+                    const state = askedIds.includes(c.id) ? 'now' : c.id in s.decided ? (s.decided[c.id] ? 'in' : 'out') : g.skipped ? 'out' : 'wait'
                     return (
-                      <li key={c.id} className="qrow" data-state={state} data-cursor={c.id === asked ? undefined : `side:${c.id}`}>
+                      <li key={c.id} className="qrow" data-state={state} data-cursor={askedIds.includes(c.id) ? undefined : `side:${c.id}`}>
                         <i className="dot" style={tint(state === 'out' || state === 'wait' ? 'var(--line-2)' : AGENTS[c.agent].color)} />
                         <span className="t" title={reason ? `${c.title} — ${reason}` : c.title}>{c.title}</span>
                         {state === 'now' && <span className="tag" style={tint('var(--tx-1)')}>지금</span>}
@@ -258,10 +259,10 @@ function Pipeline({ step }: { step: StepName }) {
   )
 }
 
-const FLOW: ChoiceRequest['kind'][] = ['include', 'wording', 'interpretation', 'cause', 'outlook', 'apply']
-const FLOW_NAME: Record<ChoiceRequest['kind'], string> = { include: '넣을지', wording: '표현', interpretation: '해석', cause: '원인', outlook: '전망', apply: '반영' }
+const FLOW: ChoiceRequest['kind'][] = ['data', 'view', 'wording', 'interpretation', 'cause', 'outlook', 'apply']
+const FLOW_NAME: Record<ChoiceRequest['kind'], string> = { data: '데이터', view: '보여주기', wording: '문장', interpretation: '해석', cause: '원인', outlook: '전망', apply: '반영' }
 const KIND: Record<string, { q: string; skip?: string; write: string }> = {
-  wording: { q: '어떻게 쓸까요?', write: '직접 쓰기' },
+  wording: { q: '문장을 넣는다면 어떻게 쓸까요?', skip: '문장 넣지 않기', write: '직접 쓰기' },
   interpretation: { q: '해석을 붙일까요?', skip: '붙이지 않기', write: '직접 쓰기' },
   cause: { q: '원인을 쓸까요?', skip: '비워 두기', write: '직접 쓰기' },
   outlook: { q: '전망·계획을 쓸까요?', skip: '비워 두기', write: '직접 쓰기' },
@@ -274,16 +275,18 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
     setText('')
     document.querySelector('[data-panel="side"]')?.scrollTo({ top: 0 })
   }, [r.id])
-  const yesNo = r.kind === 'include' || r.kind === 'apply'
+  const yesNo = r.kind === 'apply'
   const blocked = r.kind === 'apply' && r.problems.length > 0
-  const options: Option[] = r.kind === 'include' || r.kind === 'apply' ? [] : r.options
+  const options: Option[] = r.kind === 'data' || r.kind === 'apply' ? [] : r.options
   const skip = KIND[r.kind]?.skip
+  const sentence = r.kind !== 'data' && r.kind !== 'view' && r.kind !== 'apply'
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
       const el = e.target
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return
+      if (r.kind === 'data') return // 데이터 고르기는 DataPick이 키를 받는다
       if (e.key === 'Enter' && yesNo && !blocked && !(el instanceof HTMLButtonElement)) onAnswer({ pick: 'yes' })
       else if (e.key === 'Escape' && yesNo) onAnswer({ pick: 'no' })
       else if (e.key === 'Escape' && skip) onAnswer({ skip: true })
@@ -301,7 +304,8 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
           <li key={k} data-state={i < at ? 'done' : i === at ? 'on' : 'todo'}>{FLOW_NAME[k]}</li>
         ))}
       </ol>
-      {card && (
+      {r.kind === 'data' && <DataPick request={r} onAnswer={onAnswer} onFocus={onFocus} />}
+      {card && sentence && (
         <div className="card" data-cursor={`side:${card.id}`}>
           <div className="card-title">{card.title}</div>
           {card.evidence.map((e) => <div key={e} className="card-evidence">{e}</div>)}
@@ -310,19 +314,29 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
           </div>
         </div>
       )}
-      <div className="q" data-cursor="side:question">
-        {r.kind === 'include' && (
+      {r.kind !== 'data' && <div className="q" data-cursor="side:question">
+        {r.kind === 'view' && (
           <>
-            <div className="q-title">이 패턴을 보고서에 넣을까요?</div>
-            <div className="q-buttons">
-              <button className="btn primary" data-act="yes" onClick={() => onAnswer({ pick: 'yes' })}>넣기 <span className="kbd">↵</span></button>
-              <button className="btn" data-act="no" onClick={() => onAnswer({ pick: 'no' })}>빼기 <span className="kbd">esc</span></button>
-            </div>
+            <div className="q-title">어떤 그래프나 표로 보일까요?</div>
+            {options.map((o, i) => (
+              <button key={o.id} className="opt" data-act="option" onClick={() => onAnswer({ pick: o.id })}>
+                <span className="kbd">{i + 1}</span>
+                <span className="opt-body">
+                  {o.label}
+                  <ViewPreview option={o} onFocus={onFocus} />
+                </span>
+              </button>
+            ))}
           </>
         )}
         {r.kind === 'apply' && (
           <>
             <div className="q-title">이대로 반영할까요?</div>
+            <div className="diff">
+              <div className="opt-meta">보여주기: {r.view.label}</div>
+              <ViewPreview option={r.view} onFocus={onFocus} />
+            </div>
+            {r.lines.length === 0 && <p className="q-hint">문장은 넣지 않습니다.</p>}
             {r.lines.map((l) => (
               <div key={l.location} className="diff">
                 <div className="diff-before">{l.before || '(새 문단)'}</div>
@@ -341,7 +355,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
             </div>
           </>
         )}
-        {!yesNo && (
+        {sentence && (
           <>
             <div className="q-title">{KIND[r.kind]!.q}</div>
             {options.length === 0 && (
@@ -365,8 +379,90 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
             </form>
           </>
         )}
-      </div>
+      </div>}
     </div>
+  )
+}
+
+/** 한 줄 요약: 처음 값 → 마지막 값. 구성·분포처럼 시간 순서가 아닌 그래프는 값 개수만 */
+function summary(card: Card): string {
+  const s = card.chart.series[0]
+  const first = s?.points[0]
+  const last = s?.points.at(-1)
+  if (!s || !first || !last) return ''
+  const n = (v: number) => v.toLocaleString('ko-KR', { maximumFractionDigits: 1 })
+  if (['pie', 'stacked-100', 'waterfall', 'box'].includes(card.chart.kind)) return `${s.points.length}개 값 · ${s.unit}`
+  return `${first.label} ${n(first.value)} → ${last.label} ${n(last.value)} ${s.unit}`
+}
+
+/** 1. 쓸 데이터 고르기. 줄을 누르면 왼쪽 원본에서 그 숫자를 보여주고 그래프를 펼친다. 체크한 것으로 다음에 간다 */
+function DataPick({ request: r, onAnswer, onFocus }: { request: Extract<ChoiceRequest, { kind: 'data' }>; onAnswer: (a: Answer) => void; onFocus: (s: SourceRef[]) => void }) {
+  const [picked, setPicked] = useState<string[]>(r.cards.slice(0, 1).map((c) => c.id))
+  const [open, setOpen] = useState<string | null>(null)
+  const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  const look = (c: Card) => {
+    setOpen((o) => (o === c.id ? null : c.id))
+    onFocus(c.chart.series.flatMap((s) => s.points.flatMap((p) => p.sources)))
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return
+      if (e.key === 'Enter' && picked.length && !(e.target instanceof HTMLButtonElement)) onAnswer({ picks: picked })
+      else if (e.key === 'Escape') onAnswer({ picks: [] })
+      else if (/^[1-9]$/.test(e.key) && r.cards[Number(e.key) - 1]) toggle(r.cards[Number(e.key) - 1]!.id)
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [r.id, picked, onAnswer]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      <div className="card">
+        <div className="card-title">{r.story.title}</div>
+        {r.story.reason && <div className="card-evidence">{r.story.reason}</div>}
+      </div>
+      <div className="q" data-cursor="side:question">
+        <div className="q-title">어떤 데이터를 쓸까요?</div>
+        <p className="q-hint">줄을 누르면 왼쪽 원본에서 그 숫자를 보여줍니다.</p>
+        {r.cards.map((c, i) => (
+          <div key={c.id} className="pick" data-on={picked.includes(c.id) || undefined} data-cursor={`side:${c.id}`}>
+            <label className="pick-check">
+              <input type="checkbox" checked={picked.includes(c.id)} onChange={() => toggle(c.id)} />
+              <span className="kbd">{i + 1}</span>
+            </label>
+            <button className="pick-body" data-act="look" onClick={() => look(c)}>
+              <span className="pick-title">{c.title}</span>
+              <span className="pick-sum">{summary(c)}</span>
+            </button>
+            {open === c.id && (
+              <div className="pick-chart">
+                <ChartView spec={c.chart} height={c.chart.kind === 'bar-line' ? 200 : 150} onPick={onFocus} palette={DARK} />
+              </div>
+            )}
+          </div>
+        ))}
+        <div className="q-buttons">
+          <button className="btn primary" data-act="yes" disabled={!picked.length} onClick={() => onAnswer({ picks: picked })}>
+            {picked.length ? `${picked.length}개로 그래프 고르기` : '데이터를 골라 주세요'} <span className="kbd">↵</span>
+          </button>
+          <button className="btn" data-act="no" onClick={() => onAnswer({ picks: [] })}>이 이야기 빼기 <span className="kbd">esc</span></button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+/** 보여주기 선택지의 미리보기: 그래프, 표, 또는 없음 */
+function ViewPreview({ option: o, onFocus }: { option: Option; onFocus: (s: SourceRef[]) => void }) {
+  if (o.chart) return <ChartView spec={o.chart} height={o.chart.kind === 'bar-line' ? 200 : 150} onPick={onFocus} palette={DARK} />
+  if (!o.table) return null
+  return (
+    <table className="mini">
+      <tbody>
+        {o.table.map((row, i) => (
+          <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 
@@ -391,18 +487,21 @@ function OptionButton({ option: o, n, computed, onPick, onFocus }: { option: Opt
 }
 
 function SheetGrid({ sheet, input, visited, focus }: { sheet: Sheet; input: Loaded; visited: Record<string, AgentName>; focus: SourceRef[] }) {
-  const { rows, cols, byAddr, itemOfRow } = useMemo(() => {
+  const { rows, cols, byAddr, itemOfRow, head } = useMemo(() => {
     const byAddr = new Map(sheet.cells.map((c) => [c.address, c]))
     const rows = [...new Set(sheet.cells.map((c) => c.row))].sort((a, b) => a - b)
     const maxCol = Math.max(...sheet.cells.map((c) => c.col))
     const cols = Array.from({ length: maxCol }, (_, i) => String.fromCharCode(65 + i))
     const itemOfRow = new Map(input.input.items.map((s) => [Number(s.periods[0]!.sources[0]!.at.match(/(\d+)$/)![1]), s.item]))
-    return { rows, cols, byAddr, itemOfRow }
+    // 첫 항목 바로 위 행이 기간 머리다. 아래로 넘겨도 어느 기간인지 보이게 고정한다
+    const head = Math.min(...itemOfRow.keys()) - 1
+    return { rows, cols, byAddr, itemOfRow, head }
   }, [sheet, input])
   const on = new Set(focus.filter((f) => f.file === 'numbers').map((f) => f.at.split('!')[1]))
   useEffect(() => {
-    const first = [...on][0]
-    if (first) document.getElementById(`cell-${first}`)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+    // 가장 최근 기간(오른쪽 끝) 칸이 보이게 넘긴다. 이번 분기 값이 가장 중요하다
+    const last = [...on].filter((x): x is string => !!x).sort((a, b) => a.length - b.length || a.localeCompare(b)).at(-1)
+    if (last) document.getElementById(`cell-${last}`)?.scrollIntoView({ block: 'center', inline: 'nearest' })
   }, [focus]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <table className="sheet">
@@ -411,7 +510,7 @@ function SheetGrid({ sheet, input, visited, focus }: { sheet: Sheet; input: Load
           const item = itemOfRow.get(r)
           const seen = item && visited[`table:${item}`]
           return (
-            <tr key={r} data-cursor={item ? `table:${item}` : undefined} data-seen={seen || undefined} style={seen ? tint(AGENTS[seen].color) : undefined}>
+            <tr key={r} className={r === head ? 'head' : undefined} data-cursor={item ? `table:${item}` : undefined} data-seen={seen || undefined} style={seen ? tint(AGENTS[seen].color) : undefined}>
               {cols.map((c, i) => {
                 const text = byAddr.get(`${c}${r}`)?.text
                 const cls = [i === 0 ? 'name' : '', on.has(`${c}${r}`) ? 'hit' : ''].filter(Boolean).join(' ')

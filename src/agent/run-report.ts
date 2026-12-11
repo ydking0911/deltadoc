@@ -114,20 +114,22 @@ export async function runReport<L extends { rows: string[] }, M, C>(
     cursor('calc', { panel: 'side' })
     cursor('find', { panel: 'report' })
     if (deps.plan) cursor('editor', { panel: 'side' })
-    const [interpretations, sources, plan] = await untilAborted(
+    const [interpretations, sources, planned] = await untilAborted(
       Promise.all([deps.interpret(cards, calc), deps.findSources(cards), deps.plan?.(cards, calc)]),
       signal,
     )
 
     enter('plan')
     const byId = new Map(cards.map((c) => [c.id, c]))
-    if (plan) emit({ type: 'plan', step, agent: 'editor', plan })
+    // 계획이 없으면(키 없음) 같은 항목끼리 카드 순서대로 묶는다. 화면도 이 묶음으로 보여준다
+    const plan = planned ?? codePlan(cards)
+    emit({ type: 'plan', step, agent: planned ? 'editor' : 'calc', plan })
 
     enter('choose')
     const approved: ChangeLine[] = []
     const chosen: { selection: Selection; ids: string[] }[] = []
     // 이야기마다 쓸 데이터 → 그래프·표 → 문장 → 반영 순서로 묻는다. 계획이 없으면 같은 항목끼리 카드 순서대로
-    for (const story of (plan ?? codePlan(cards)).stories) {
+    for (const story of plan.stories) {
       const storyCards = story.cardIds.map((id) => byId.get(id)!)
       const data = await ask({ kind: 'data', story: { title: story.title, reason: story.reason }, cards: storyCards })
       const picks = 'picks' in data.answer ? data.answer.picks : []
@@ -147,8 +149,14 @@ export async function runReport<L extends { rows: string[] }, M, C>(
         }
         // 표현은 고른 카드들의 문장을 모두 보여주고, 둘 이상이면 A 문장을 이은 것을 맨 앞에 둔다. 고른 표현의 첫 카드로 해석·원인·전망을 묻는다
         const wordings = picked.map((c) => deps.wordings(c, calc))
-        const firsts = wordings.flatMap((w) => w.slice(0, 1))
-        const joined: Option[] = firsts.length > 1 ? [{ id: firsts.map((o) => o.id).join('+'), label: firsts.map((o) => o.label).join(' '), basis: firsts.flatMap((o) => o.basis ?? []) }] : []
+        const parts = wordings.filter((w) => w.length).map((w, i, all) => {
+          // 뒤 문장이 같은 주어면 숫자 없는 B에서 주어를 빼서 잇는다 ("미디어는 … 55십억원입니다. 4분기 연속 감소했습니다.")
+          const subject = all[0]![0]!.label.split(' ')[0]!
+          const b = w[1]
+          if (i === 0 || !b || w[0]!.label.split(' ')[0] !== subject) return w[0]!
+          return { ...b, label: b.label.slice(subject.length).trim() }
+        })
+        const joined: Option[] = parts.length > 1 ? [{ id: parts.map((o) => o.id).join('+'), label: parts.map((o) => o.label).join(' '), basis: parts.flatMap((o) => o.basis ?? []) }] : []
         const wording = await question('wording', picked[0]!.id, [...joined, ...wordings.flat()])
         if (!wording && !view.chart && !view.table) break // 문장도 그래프·표도 없으면 다루지 않는다
         let lines: ChangeLine[] = []

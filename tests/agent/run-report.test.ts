@@ -160,6 +160,16 @@ describe('runReport', () => {
     expect(composed).toEqual(['rev'])
   })
 
+  it('같은 항목의 데이터를 이으면 뒤 문장은 주어와 숫자를 빼고 잇는다', async () => {
+    const plan = { stories: [{ title: '미디어', cardIds: ['op', 'rev'], reason: '' }], skipped: [], requests: [] }
+    const said: Record<string, string[]> = { op: ['미디어는 38.9% 감소한 55십억원입니다.', '미디어는 감소했습니다.'], rev: ['미디어는 4분기 연속 감소해 55십억원입니다.', '미디어는 4분기 연속 감소했습니다.'] }
+    const answer: Answerer = (r) => (r.kind === 'data' ? { requestId: r.id, picks: ['op', 'rev'] } : defaultAnswer(r))
+    const { events } = await run(fakeDeps({ plan: async () => plan, wordings: (c) => said[c.id]!.map((label, i) => ({ id: `${c.id}/${'AB'[i]}`, label })) }, answer))
+    const wording = events.find((e) => e.type === 'wait' && e.request.kind === 'wording')
+    const first = wording?.type === 'wait' && 'options' in wording.request ? wording.request.options[0] : undefined
+    expect(first).toMatchObject({ id: 'op/A+rev/B', label: '미디어는 38.9% 감소한 55십억원입니다. 4분기 연속 감소했습니다.' })
+  })
+
   it('데이터 질문에 없는 카드를 고르면 다시 묻는다', async () => {
     let tries = 0
     const answer: Answerer = (r) => (r.kind === 'data' && tries++ === 0 ? { requestId: r.id, picks: ['없음'] } : defaultAnswer(r))
