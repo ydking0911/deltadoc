@@ -6,6 +6,7 @@ import type {
   Card,
   ChoiceAnswer,
   ChoiceRequest,
+  EditPlan,
   Option,
   Picked,
   Question,
@@ -31,6 +32,8 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   interpret(cards: Card[], calc: Calc): Promise<Record<string, Option[]>>
   /** 4. 원인·전망 후보 (사용자 자료에서, 출처 검사를 거친 것만). 카드 ID → 선택지 */
   findSources(cards: Card[]): Promise<Record<string, SourceOptions>>
+  /** 5. 편집 계획 (편집장). 다룰 이야기의 순서대로 묻고, 다루지 않을 카드는 묻지 않는다. 없으면 카드 순서대로 모두 묻는다 */
+  plan?(cards: Card[], calc: Calc): Promise<EditPlan>
   /** 6절 2번의 A·B 표현 */
   wordings(card: Card, calc: Calc): Option[]
   /** 코드가 사용자 선택 없이 넣는 줄: 표·한 줄 수치의 숫자 갱신, 지난 분기 설명 줄(글머리표·각주) 지우기 */
@@ -104,18 +107,24 @@ export async function runReport<L extends { rows: string[] }, M, C>(
     enter('candidates')
     const cards = deps.findPatterns(calc)
     for (const card of cards) emit({ type: 'card', step, agent: 'calc', card })
-    // 해석(초록)과 원인·전망(파랑)은 서로 기다리지 않는다
+    // 해석(초록), 원인·전망(파랑), 편집 계획(편집장)은 서로 기다리지 않는다
     cursor('calc', { panel: 'side' })
     cursor('find', { panel: 'report' })
-    const [interpretations, sources] = await untilAborted(
-      Promise.all([deps.interpret(cards, calc), deps.findSources(cards)]),
+    if (deps.plan) cursor('editor', { panel: 'side' })
+    const [interpretations, sources, plan] = await untilAborted(
+      Promise.all([deps.interpret(cards, calc), deps.findSources(cards), deps.plan?.(cards, calc)]),
       signal,
     )
+
+    enter('plan')
+    const byId = new Map(cards.map((c) => [c.id, c]))
+    const asked = plan ? plan.stories.flatMap((s) => s.cardIds.map((id) => byId.get(id)!)) : cards
+    if (plan) emit({ type: 'plan', step, agent: 'editor', plan })
 
     enter('choose')
     const approved: ChangeLine[] = []
     const chosen: { selection: Selection; ids: string[] }[] = []
-    for (const card of cards) {
+    for (const card of asked) {
       const include = await ask({ kind: 'include', card })
       if (pickOf(include.answer) !== 'yes') continue
 

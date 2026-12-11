@@ -65,6 +65,16 @@ describe('runReport', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done', output: 'out.hwpx' })
   })
 
+  it('편집 계획이 있으면 이야기 순서대로 묻고, 다루지 않는 카드는 묻지 않는다', async () => {
+    const asked: string[] = []
+    const plan = { stories: [{ title: '매출', cardIds: ['rev'], reason: '가장 큰 항목' }], skipped: [{ cardId: 'op', reason: '작다' }], requests: [] }
+    const { events } = await run(
+      fakeDeps({ plan: async () => plan }, (r) => (r.kind === 'include' && asked.push(r.card.id), defaultAnswer(r))),
+    )
+    expect(asked).toEqual(['rev'])
+    expect(events.find((e) => e.type === 'plan')).toMatchObject({ step: 'plan', agent: 'editor', plan })
+  })
+
   it('모든 이벤트의 seq가 1부터 1씩 늘어난다', async () => {
     const { events } = await run(fakeDeps())
     expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1))

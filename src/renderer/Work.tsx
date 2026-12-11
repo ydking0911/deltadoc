@@ -11,24 +11,25 @@ import { ReportDoc } from './ReportDoc'
 import { AGENTS, Shell, tint } from './ui'
 import type { AgentEvent, AgentName, StepName } from '../shared/agent-events'
 import type { ChangeLine } from '../shared/changes'
-import type { Card, ChoiceRequest, Option } from '../shared/choices'
+import type { Card, ChoiceRequest, EditPlan, Option } from '../shared/choices'
 import type { SourceRef } from '../shared/sources'
 import type { Loaded, RunHandle, RunOutput } from '../shared/run'
 
 const STEPS: Record<StepName, string> = {
-  read: '읽기', match: '항목 맞추기', calc: '계산', candidates: '후보 만들기', choose: '고르기',
+  read: '읽기', match: '항목 맞추기', calc: '계산', candidates: '후보 만들기', plan: '편집 계획', choose: '고르기',
   changes: '수정 목록', review: '검수', patch: '문서 고치기', verify: '결과 확인',
 }
 const ORDER = Object.keys(STEPS) as StepName[]
 /** 단계마다 일하는 쪽. 고르기는 사용자다 */
 const STEP_AGENT: Record<StepName, AgentName | 'me'> = {
-  read: 'find', match: 'find', calc: 'calc', candidates: 'calc', choose: 'me', changes: 'edit', review: 'review', patch: 'edit', verify: 'review',
+  read: 'find', match: 'find', calc: 'calc', candidates: 'calc', plan: 'editor', choose: 'me', changes: 'edit', review: 'review', patch: 'edit', verify: 'review',
 }
 const DOING: Partial<Record<StepName, string>> = {
   read: '수치 파일과 지난 보고서를 읽고 있습니다',
   match: '수치 파일의 항목과 보고서의 항목을 맞추고 있습니다',
   calc: '증감, 증감률, 이익률을 계산하고 있습니다',
   candidates: '패턴 규칙을 돌려 후보 카드를 만들고 있습니다',
+  plan: '편집장이 다룰 이야기와 순서를 정하고 있습니다',
   choose: '다음 질문을 준비하고 있습니다',
   changes: '표의 숫자와 고른 문장으로 수정 목록을 만들고 있습니다',
   review: '보고서의 숫자를 계산 결과와 대조하고 있습니다',
@@ -48,8 +49,9 @@ interface State {
   request: ChoiceRequest | null
   approved: ChangeLine[]
   problems: { attempt: number; problems: string[] }[]
+  plan: EditPlan | null
 }
-const init: State = { step: 'read', cursors: {}, last: '', visited: {}, cards: [], decided: {}, request: null, approved: [], problems: [] }
+const init: State = { step: 'read', cursors: {}, last: '', visited: {}, cards: [], decided: {}, request: null, approved: [], problems: [], plan: null }
 
 function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[] } | { type: 'answered'; card?: string; include?: boolean }): State {
   switch (e.type) {
@@ -59,6 +61,8 @@ function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[
       const key = `${e.where.panel}:${e.where.target ?? ''}`
       return { ...s, last: key, cursors: { ...s.cursors, [e.agent]: key }, visited: { ...s.visited, [key]: e.agent } }
     }
+    case 'plan':
+      return { ...s, plan: e.plan }
     case 'card':
       return { ...s, cards: [...s.cards, e.card] }
     case 'wait':
@@ -139,7 +143,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
   return (
     <Shell
       phase={1}
-      right={(['find', 'calc', 'review', 'edit'] as const).map((a) => (
+      right={(['editor', 'find', 'calc', 'review', 'edit'] as const).map((a) => (
         <span key={a} className="legend">
           <i className="dot" style={tint(AGENTS[a].color)} />
           {AGENTS[a].name}
@@ -191,19 +195,33 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
                   {p.problems.map((x) => <div key={x}>{x}</div>)}
                 </div>
               ))}
+              {s.plan?.requests.map((r) => (
+                <div key={r} className="alert">
+                  <b>편집장 요청</b>
+                  <div>{r}</div>
+                </div>
+              ))}
               <ol className="queue">
-                {s.cards.map((c) => {
-                  const state = c.id === asked ? 'now' : c.id in s.decided ? (s.decided[c.id] ? 'in' : 'out') : 'wait'
-                  return (
-                    <li key={c.id} className="qrow" data-state={state} data-cursor={c.id === asked ? undefined : `side:${c.id}`}>
-                      <i className="dot" style={tint(state === 'out' || state === 'wait' ? 'var(--line-2)' : AGENTS[c.agent].color)} />
-                      <span className="t" title={c.title}>{c.title}</span>
-                      {state === 'now' && <span className="tag" style={tint('var(--tx-1)')}>지금</span>}
-                      {state === 'in' && <span className="tag" style={tint('var(--ok)')}>넣음</span>}
-                      {state === 'out' && <span className="tag">뺌</span>}
+                {groups(s.cards, s.plan).map((g) => [
+                  g.title && (
+                    <li key={`story:${g.title}`} className="qstory" title={g.reason}>
+                      <b>{g.title}</b>
+                      <span>{g.reason}</span>
                     </li>
-                  )
-                })}
+                  ),
+                  ...g.cards.map(({ card: c, reason }) => {
+                    const state = c.id === asked ? 'now' : c.id in s.decided ? (s.decided[c.id] ? 'in' : 'out') : g.skipped ? 'out' : 'wait'
+                    return (
+                      <li key={c.id} className="qrow" data-state={state} data-cursor={c.id === asked ? undefined : `side:${c.id}`}>
+                        <i className="dot" style={tint(state === 'out' || state === 'wait' ? 'var(--line-2)' : AGENTS[c.agent].color)} />
+                        <span className="t" title={reason ? `${c.title} — ${reason}` : c.title}>{c.title}</span>
+                        {state === 'now' && <span className="tag" style={tint('var(--tx-1)')}>지금</span>}
+                        {state === 'in' && <span className="tag" style={tint('var(--ok)')}>넣음</span>}
+                        {state === 'out' && <span className="tag">{g.skipped ? '안 다룸' : '뺌'}</span>}
+                      </li>
+                    )
+                  }),
+                ])}
               </ol>
             </div>
           </section>
@@ -212,6 +230,17 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
       </div>
     </Shell>
   )
+}
+
+/** 대기열 묶음. 편집 계획이 있으면 이야기 순서대로, 다루지 않는 카드는 끝에 이유와 함께 둔다 */
+function groups(cards: Card[], plan: EditPlan | null) {
+  if (!plan) return [{ title: '', reason: '', skipped: false, cards: cards.map((card) => ({ card, reason: '' })) }]
+  const byId = new Map(cards.map((c) => [c.id, c]))
+  const pick = (ids: { id: string; reason: string }[]) => ids.flatMap(({ id, reason }) => (byId.has(id) ? [{ card: byId.get(id)!, reason }] : []))
+  return [
+    ...plan.stories.map((st) => ({ title: st.title, reason: st.reason, skipped: false, cards: pick(st.cardIds.map((id) => ({ id, reason: '' }))) })),
+    ...(plan.skipped.length ? [{ title: `다루지 않은 것 ${plan.skipped.length}개`, reason: '편집장이 뺀 카드. 이유는 카드에 마우스를 올리면 보인다', skipped: true, cards: pick(plan.skipped.map((x) => ({ id: x.cardId, reason: x.reason }))) }] : []),
+  ]
 }
 
 function Pipeline({ step }: { step: StepName }) {
@@ -343,7 +372,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
 
 function OptionButton({ option: o, n, computed, onPick, onFocus }: { option: Option; n: number; computed: boolean; onPick: () => void; onFocus: (s: SourceRef[]) => void }) {
   const quotes = (o.sources ?? []).filter((x) => x.file !== 'numbers')
-  const tag = o.ai ? <span className="tag" style={tint('var(--warn)')}>AI 후보 · 저장해 둔 예시 응답</span> : computed && o.id.includes('/') ? <span className="tag" style={tint('var(--blue)')}>코드 계산</span> : null
+  const tag = o.ai ? <span className="tag" style={tint('var(--warn)')}>AI 후보</span> : computed && o.id.includes('/') ? <span className="tag" style={tint('var(--blue)')}>코드 계산</span> : null
   return (
     <button className="opt" data-act="option" onClick={onPick} onMouseEnter={() => o.sources?.length && onFocus(o.sources)}>
       <span className="kbd">{n}</span>

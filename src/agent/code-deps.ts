@@ -3,6 +3,7 @@
 // 파일 읽기와 문서 고치기(kordoc)는 인자로 받는다. agent는 adapters를 직접 import하지 않는다 (CONVENTIONS 4절).
 import { calculate, type CalcResult } from '../core/calculate.ts'
 import { checkInterpretations, checkPolish, type InterpretationCandidate } from '../core/check-llm.ts'
+import { checkPlan, codePlan, type PlanContext } from '../core/edit-plan.ts'
 import { checkSources, numberParagraphs, type SourceCandidate } from '../core/find-sources.ts'
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
@@ -11,7 +12,7 @@ import { applyLines, blocks, bulletLines, compareReports, figureLines, isLineBlo
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { wordings } from '../core/wordings.ts'
-import type { Card } from '../shared/choices'
+import type { Card, EditPlan } from '../shared/choices'
 import type { SourceRef } from '../shared/sources'
 import type { Deps } from './run-report.ts'
 
@@ -28,6 +29,8 @@ export interface CodeDepsInput {
   proposePairs?(numberItems: string[], reportItems: string[]): Promise<{ numbers: string; report: string }[]>
   /** 카드마다 해석 후보 (LLM). 계산 결과 ID를 근거로 대야 하고, checkInterpretations 로 거른 것만 "AI 후보"로 붙는다 */
   proposeInterpretations?(cards: Card[], calc: CalcResult[]): Promise<Record<string, InterpretationCandidate[]>>
+  /** 편집장 (LLM): 다룰 이야기, 묶음, 순서, 사용자에게 요청할 것. checkPlan 으로 카드에 맞춘다. 없거나 빈 답이면 codePlan */
+  proposePlan?(cards: Card[], context: PlanContext): Promise<EditPlan>
   /** 고른 문장들을 지난 문단 말투로 한 문단에 잇는다 (LLM). checkPolish 에 걸리면 이은 그대로 쓴다 */
   polish?(chosen: string[], lastParagraph: string): Promise<string>
   /** 거른 후보를 기록한다 (화면에는 보이지 않음) */
@@ -117,6 +120,20 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
         }),
       )
     },
+    // LLM이 없으면 계획 없이 카드 순서대로 묻는다 (화면도 전과 같다)
+    plan: i.proposePlan && (async (cards, c) => {
+      const raw = await i.proposePlan!(cards, {
+        items: c.input.items.filter((s) => !s.extra).map((s) => ({ item: s.item, value: s.periods.at(-1)?.value ?? 0, unit: s.unit })),
+        breakdowns: (c.input.breakdowns ?? []).map((b) => `${b.total} = ${b.parts.map((p, k) => `${p.sign < 0 ? '- ' : k ? '+ ' : ''}${p.item}`).join(' ')}`),
+        mentioned: c.mentioned,
+        headings: blocks(report).filter((b) => b.startsWith('#')),
+        memo,
+      })
+      if (!raw.stories.length) return codePlan(cards) // 부르다 실패하면 빈 답이다
+      const { plan, dropped } = checkPlan(raw, cards, c.mentioned)
+      if (dropped.length) i.onDropped?.('편집 계획', dropped)
+      return plan
+    }),
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
     // 표 숫자·한 줄 수치·숫자만 있는 글머리표는 숫자만 바꾸고, 지난 분기 설명 줄은 지운다. 사용자 선택 없이 들어간다
     tableLines: (c) => {
