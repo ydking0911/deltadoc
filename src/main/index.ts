@@ -20,10 +20,10 @@ function createWindow(): void {
     minWidth: 1180,
     minHeight: 720,
     title: 'deltadoc',
-    backgroundColor: '#0d0e10',
+    backgroundColor: '#262624',
     // 창 제목 줄을 없애고 화면의 위쪽 줄(theme.css .titlebar)을 끌어서 옮긴다. 창 단추는 그 위에 겹쳐 그린다
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0d0e10', symbolColor: '#a3a6ae', height: 48 },
+    titleBarOverlay: { color: '#262624', symbolColor: '#b4b2a9', height: 48 },
     webPreferences: {
       preload: path.join(import.meta.dirname, '../preload/index.cjs'),
     },

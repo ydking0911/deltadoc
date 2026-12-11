@@ -1,39 +1,97 @@
-/* 화면 전체의 색·글자·부품 모양. 편집기처럼 조용하고 촘촘하게: 어두운 회색 바탕, 가는 선으로 나눈 칸, 숫자는 고정폭.
-   카드·그림자·알약 모양은 쓰지 않는다. 색은 에이전트와 상태(바뀜·미리보기·근거)를 알릴 때만 쓴다. */
+/* 글꼴은 앱에 묶어 넣는다 (Windows 기본은 맑은 고딕이라). 화면에 나온 글자 범위의 조각만 불러온다. OFL-1.1 */
+@import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+
+/* 화면 전체의 색·글자·부품 모양. 소프트 다크 + 토스식: 완전 검정이 아닌 숯색 바탕, 면의 밝기 차이로 칸을 나누고
+   (선은 꼭 필요할 때만), 둥근 모서리, 큰 문장 제목, 강조색은 파랑 하나.
+   색 알약 배지와 문장 배경 하이라이트는 쓰지 않는다. 확인할 문장은 나머지를 흐리게 해서 드러낸다.
+   새 부품은 아래 "토큰"만 쓴다. "옛 이름"은 지금 화면을 위한 연결이고, 화면을 바꾸면서 하나씩 지운다. */
 :root {
   color-scheme: dark;
-  --bg-0: #0d0e10; /* 창 바탕 */
-  --bg-1: #121315; /* 패널 */
-  --bg-2: #18191c; /* 올렸을 때 */
-  --bg-3: #212327; /* 눌린 것, 입력 칸 */
-  --line: #25272c;
-  --line-2: #34373e;
-  --tx-1: #ececee;
-  --tx-2: #a3a6ae;
-  --tx-3: #6c6f78;
-  --ok: #3ecf8e;
-  --warn: #f5a524;
-  --bad: #ff6b6b;
-  --blue: #5b9dff;
-  --preview: #6aa8ff; /* 반영 전 미리보기 */
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 20px;
+
+  /* ── 토큰: 면 (어두운 것부터 밝은 것 순) ── */
+  /* 푸른 기 없는 따뜻한 회색. 완전 검정에 가깝게 내리지 않는다 */
+  --canvas: #262624;     /* 창 바탕 */
+  --surface-1: #2f2f2d;  /* 카드, 패널, 넣기 칸 */
+  --surface-2: #3a3a37;  /* 카드 안의 칸, 입력 칸, 올렸을 때 */
+  --surface-3: #454542;  /* 눌렀을 때, 고른 것 */
+  --line: rgba(241, 239, 232, 0.08);        /* 꼭 필요한 나눔선 */
+  --line-strong: rgba(241, 239, 232, 0.16); /* 점선 넣기 칸, 보조 단추 테두리 */
+
+  /* ── 토큰: 글자 (순백은 쓰지 않는다. 종이처럼 살짝 따뜻하게) ── */
+  --text-1: #f1efe8; /* 본문, 제목, 지금 확인할 문장 */
+  --text-2: #b4b2a9; /* 설명, 보조 */
+  --text-3: #888780; /* 메타, 흐리게 둔 보고서 문장, 꺼진 것 */
+
+  /* ── 토큰: 강조와 상태 (강조색은 하나. 회색 위에서 튀지 않게 채도를 조금 낮춘 파랑) ── */
+  --accent: #378add;
+  --accent-hover: #4a96e3;
+  --accent-soft: rgba(55, 138, 221, 0.18); /* 초점 고리, 진행 막대 바탕 */
+  --on-accent: #ffffff;
+  --ok: #3ec28a;   /* 통과, 다 됨 */
+  --warn: #f5b843; /* 확인 필요 */
+  --bad: #f26666;  /* 실패. 숫자의 증감(빨강·파랑)에는 쓰지 않는다 */
+
+  /* ── 토큰: 글자 크기 (px / 줄 높이). 굵기는 400 · 500 · 600 셋만 ── */
   --font: 'Pretendard Variable', Pretendard, 'Segoe UI Variable Text', 'Segoe UI', 'Malgun Gothic', system-ui, sans-serif;
-  --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Malgun Gothic', monospace;
+  --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Malgun Gothic', monospace; /* 셀 주소처럼 코드 같은 것만 */
+  --fs-display: 26px; --lh-display: 1.35; /* 화면 첫 문장 ("보고서를 쓰고 있어요") */
+  --fs-title: 20px;   --lh-title: 1.4;    /* 카드 제목, 질문 */
+  --fs-body-lg: 16px; --lh-body-lg: 1.7;  /* 확인할 문장, 보고서 본문 */
+  --fs-body: 15px;    --lh-body: 1.6;     /* 기본 */
+  --fs-label: 14px;   --lh-label: 1.5;    /* 단추, 목록 */
+  --fs-caption: 13px; --lh-caption: 1.5;  /* 설명, 출처 */
+  --fs-micro: 12px;   --lh-micro: 1.45;   /* 메타 ("확인할 문장 3 / 12") */
+
+  /* ── 토큰: 간격 (4의 배수) ── */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
+
+  /* ── 토큰: 모서리와 크기 ── */
+  --radius-sm: 8px;    /* 작은 단추, 표 칸 강조 */
+  --radius-md: 12px;   /* 단추, 입력 칸 */
+  --radius-lg: 16px;   /* 카드, 넣기 칸 */
+  --radius-xl: 20px;   /* 시트, 큰 패널 */
+  --radius-full: 999px;
+  --h-cta: 52px;       /* 화면 아래 큰 단추 */
+  --h-control: 44px;   /* 보통 단추, 입력 칸 */
+  --h-control-sm: 36px;
+  --w-flow: 480px;     /* 넣기·작업 중·저장처럼 한 줄로 읽는 화면의 폭 */
+
+  /* ── 토큰: 그림자와 움직임 ── */
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.25); /* 떠 있는 시트·메뉴만 */
+  --focus-ring: 0 0 0 3px var(--accent-soft);
+  --dur-fast: 120ms; /* 누름, 올림 */
+  --dur: 200ms;      /* 나타남, 바뀜 */
+  --dur-slow: 320ms; /* 화면 넘김, 흐리기 */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --press-scale: 0.98;
+
+  /* ── 옛 이름 → 토큰 (지금 화면용) ── */
+  --bg-0: var(--canvas);
+  --bg-1: var(--surface-1);
+  --bg-2: var(--surface-2);
+  --bg-3: var(--surface-3);
+  --line-2: var(--line-strong);
+  --tx-1: var(--text-1);
+  --tx-2: var(--text-2);
+  --tx-3: var(--text-3);
+  --blue: var(--accent);
+  --preview: var(--accent);
+  --r-sm: var(--radius-sm);
+  --r-md: var(--radius-md);
+  --r-lg: var(--radius-lg);
 }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--bg-0); color: var(--tx-1); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; word-break: keep-all; }
+body { margin: 0; background: var(--canvas); color: var(--text-1); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; word-break: keep-all; }
 button, input, textarea { font: inherit; color: inherit; }
 ol, ul, dl, dd { list-style: none; margin: 0; padding: 0; }
-::selection { background: rgba(91, 157, 255, 0.35); }
+::selection { background: rgba(55, 138, 221, 0.35); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #2c2f35; border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
-::-webkit-scrollbar-thumb:hover { background: #3d4149; background-clip: content-box; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #55554f; background-clip: content-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: var(--r-sm); }
+:focus-visible { outline: 0; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
 .mono { font-family: var(--mono); }
 
 /* ── 틀 ─────────────────────────────────────────── */
@@ -58,13 +116,13 @@ ol, ul, dl, dd { list-style: none; margin: 0; padding: 0; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 24px; font-size: 15px; font-weight: 500;
   border-radius: var(--r-md); border: 1px solid var(--line-2); background: transparent; white-space: nowrap; cursor: pointer;
-  transition: background 0.1s, border-color 0.1s, transform 0.08s;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
-.btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:hover:not(:disabled) { background: var(--bg-3); border-color: var(--tx-3); }
+.btn:active:not(:disabled) { transform: scale(var(--press-scale)); }
+.btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--line-strong); }
 .btn:disabled { opacity: 0.35; cursor: not-allowed; }
-.btn.primary { background: var(--tx-1); color: var(--bg-0); border-color: var(--tx-1); font-weight: 600; }
-.btn.primary:hover:not(:disabled) { background: #fff; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn.link { height: auto; padding: 0; border: 0; border-radius: 0; font-size: 14px; font-weight: 400; color: var(--tx-2); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-2); }
 .btn.link:hover:not(:disabled) { background: none; color: var(--tx-1); text-decoration-color: currentColor; }
 .kbd { font: 13px/1 var(--mono); opacity: 0.5; }
@@ -140,9 +198,9 @@ ol, ul, dl, dd { list-style: none; margin: 0; padding: 0; }
 .doc td { padding: 8px 16px; border: 1px solid var(--line-2); white-space: nowrap; text-align: right; }
 .doc td:first-child { text-align: left; }
 .doc tr:first-child td { color: var(--tx-2); font-weight: 600; }
-.doc .chg { background: rgba(62, 207, 142, 0.13); box-shadow: inset 0 -1px 0 rgba(62, 207, 142, 0.55); cursor: pointer; }
+.doc .chg { background: rgba(62, 194, 138, 0.13); box-shadow: inset 0 -1px 0 rgba(62, 194, 138, 0.5); cursor: pointer; }
 .doc tr:first-child td.chg { color: var(--tx-1); }
-.doc .chg.pending { background: rgba(106, 168, 255, 0.18); box-shadow: inset 0 -1px 0 rgba(106, 168, 255, 0.7); }
+.doc .chg.pending { background: rgba(55, 138, 221, 0.18); box-shadow: inset 0 -1px 0 rgba(55, 138, 221, 0.6); }
 .doc p.chg { padding: 6px 12px; margin-left: -12px; margin-right: -12px; box-shadow: none; }
 .doc p.chg.pending { box-shadow: none; }
 .doc .src-hit { background: #3a2c10; box-shadow: 0 0 0 1px var(--warn); }
@@ -176,7 +234,7 @@ ol, ul, dl, dd { list-style: none; margin: 0; padding: 0; }
 .write-row .btn.link { margin-left: 8px; }
 .diff { margin-top: 12px; margin-bottom: 16px; font-size: 14px; line-height: 1.65; }
 .diff-before { color: var(--tx-3); text-decoration: line-through; }
-.diff-after { margin-top: 8px; padding: 12px 16px; border-radius: var(--r-md); background: rgba(106, 168, 255, 0.12); }
+.diff-after { margin-top: 8px; padding: 12px 16px; border-radius: var(--r-md); background: rgba(55, 138, 221, 0.14); }
 .status { display: flex; align-items: center; gap: 12px; padding: 24px; border-bottom: 1px solid var(--line); color: var(--tx-2); }
 .status b { color: var(--tx-1); font-weight: 600; }
 .side-body .alert { margin: 16px 24px 0; }
