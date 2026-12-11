@@ -120,9 +120,9 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
         }),
       )
     },
-    async plan(cards, c) {
-      if (!i.proposePlan) return codePlan(cards)
-      const raw = await i.proposePlan(cards, {
+    // LLM이 없으면 계획 없이 카드 순서대로 묻는다 (화면도 전과 같다)
+    plan: i.proposePlan && (async (cards, c) => {
+      const raw = await i.proposePlan!(cards, {
         items: c.input.items.filter((s) => !s.extra).map((s) => ({ item: s.item, value: s.periods.at(-1)?.value ?? 0, unit: s.unit })),
         breakdowns: (c.input.breakdowns ?? []).map((b) => `${b.total} = ${b.parts.map((p, k) => `${p.sign < 0 ? '- ' : k ? '+ ' : ''}${p.item}`).join(' ')}`),
         mentioned: c.mentioned,
@@ -133,7 +133,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       const { plan, dropped } = checkPlan(raw, cards, c.mentioned)
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
-    },
+    }),
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
     // 표 숫자·한 줄 수치·숫자만 있는 글머리표는 숫자만 바꾸고, 지난 분기 설명 줄은 지운다. 사용자 선택 없이 들어간다
     tableLines: (c) => {
