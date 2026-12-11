@@ -14,6 +14,13 @@ export interface Card {
   basis?: string[]
 }
 
+/** 편집장이 정한 계획 (기획서 7절 5단계). stories 순서대로 묻고, skipped는 묻지 않는다. requests는 사용자에게 더 달라고 하는 자료 */
+export interface EditPlan {
+  stories: { title: string; cardIds: string[]; reason: string }[]
+  skipped: { cardId: string; reason: string }[]
+  requests: string[]
+}
+
 /** 선택지 하나. sources는 근거가 되는 원본 위치(원인·전망은 문단, 해석은 셀), ai는 LLM이 낸 후보 표시, chart는 코드 해석의 그래프 */
 export interface Option {
   id: string
