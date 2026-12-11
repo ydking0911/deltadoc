@@ -205,7 +205,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
                 {groups(s.cards, s.plan).map((g) => [
                   g.title && (
                     <li key={`story:${g.title}`} className="qstory" title={g.reason}>
-                      {g.title}
+                      <b>{g.title}</b>
                       <span>{g.reason}</span>
                     </li>
                   ),
