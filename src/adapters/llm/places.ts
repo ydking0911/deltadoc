@@ -6,7 +6,8 @@ import { z } from 'zod'
 import type { CalcResult } from '../../core/calculate.ts'
 import type { InterpretationCandidate } from '../../core/check-llm.ts'
 import type { SourceCandidate } from '../../core/find-sources.ts'
-import type { Card } from '../../shared/choices'
+import type { PlanContext } from '../../core/edit-plan.ts'
+import type { Card, EditPlan } from '../../shared/choices'
 import type { SourceRef } from '../../shared/sources'
 
 export interface LlmUse {
@@ -20,7 +21,7 @@ export interface LlmUse {
 /** 한 번 부르기. system은 규칙 + 할 일, data는 자료. 답이 없거나 거절이면 throw */
 export type LlmCall = <T extends z.ZodType>(system: string, data: string, schema: T) => Promise<{ parsed: z.infer<T>; input: number; output: number }>
 
-const RULES = `너는 분기 실적 보고서를 고치는 프로그램의 한 단계다. 판단은 사용자가 원본을 보고 한다. 너는 후보만 낸다.
+const RULES = `너는 분기 실적 보고서를 쓰는 프로그램의 에이전트 중 하나다. 너는 근거를 대고 판단해 제안한다. 보고서에 들어갈지와 어떻게 들어갈지의 최종 결정은 사용자가 원본을 보고 한다.
 - 주어진 자료에 없는 사실·숫자·원인을 지어내지 않는다. 확실하지 않으면 내지 않는다(빈 목록).
 - 숫자는 주어진 글자 그대로 쓴다. 반올림하거나 단위를 바꾸지 않는다.
 - 문장은 보고서 말투(~습니다.)로 쓴다.`
@@ -80,6 +81,33 @@ export function llmPlaces(call: LlmCall) {
         { cards: [] },
       )
       return Object.fromEntries(r.cards.map((c) => [c.cardId, c.candidates]))
+    },
+
+    async proposePlan(cards: Card[], ctx: PlanContext): Promise<EditPlan> {
+      return ask(
+        '편집 계획',
+        `너는 편집장이다. 코드 규칙이 찾은 패턴 카드를 보고 이번 분기 보고서에서 다룰 이야기를 정한다.
+- 같이 설명해야 하는 카드는 한 이야기로 묶는다: 같은 항목의 전년 대비·전분기 대비·연속 카드, 합계와 그 변화를 만든 하위 항목, 이익과 이익률.
+- 읽는 사람에게 중요한 순서로 놓는다: 매출·이익처럼 금액이 큰 항목과 지난 보고서가 다루는 항목을 앞에. 기준값이 작아 변화율만 큰 항목(법인세비용 등)은 뒤로 보내거나 다루지 않는다.
+- 지난 보고서가 문장으로 다루는 항목(mentioned)의 카드는 다루지 않음으로 두지 않는다.
+- 다루지 않을 카드는 skipped에 이유와 함께 넣는다. 모든 카드 ID는 stories나 skipped 중 한 곳에 한 번만 넣는다.
+- title은 이야기 이름(짧은 명사구), reason은 왜 다루는지 또는 왜 빼는지 한 문장이다. 숫자는 주어진 그대로 쓴다.
+- 금액이 크거나 지난 보고서가 다루는 변화인데 메모에 원인이 없으면, requests에 사용자에게 물을 말을 넣는다 (예: 마케팅비가 전분기보다 크게 는 이유를 메모에 적어 주세요). 없으면 빈 목록.`,
+        [
+          `카드:\n${cardList(cards)}`,
+          `항목의 이번 값:\n${ctx.items.map((s) => `${s.item} ${s.value.toLocaleString('ko-KR')} ${s.unit}`).join('\n')}`,
+          `합계 구조:\n${ctx.breakdowns.join('\n') || '(없음)'}`,
+          `지난 보고서가 문장으로 다루는 항목(mentioned): ${ctx.mentioned.join(', ') || '(없음)'}`,
+          `지난 보고서 제목:\n${ctx.headings.join('\n')}`,
+          `메모:\n${ctx.memo || '(없음)'}`,
+        ].join('\n\n'),
+        z.object({
+          stories: z.array(z.object({ title: z.string(), cardIds: z.array(z.string()), reason: z.string() })),
+          skipped: z.array(z.object({ cardId: z.string(), reason: z.string() })),
+          requests: z.array(z.string()),
+        }),
+        { stories: [], skipped: [], requests: [] },
+      )
     },
 
     async polish(chosen: string[], lastParagraph: string) {

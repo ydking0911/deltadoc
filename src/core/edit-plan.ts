@@ -2,6 +2,15 @@
 import type { Card, EditPlan } from '../shared/choices'
 import { splitCardId } from './find-patterns.ts'
 
+/** 편집장에게 주는 자료: 항목의 이번 값(크기), 합계 구조, 지난 보고서가 다루는 항목과 제목, 메모 */
+export interface PlanContext {
+  items: { item: string; value: number; unit: string }[]
+  breakdowns: string[]
+  mentioned: string[]
+  headings: string[]
+  memo: string
+}
+
 /** LLM 없이 쓰는 계획: 카드 순서 그대로, 같은 항목끼리 한 이야기. 모든 카드를 다룬다 */
 export function codePlan(cards: Card[]): EditPlan {
   const stories: EditPlan['stories'] = []
