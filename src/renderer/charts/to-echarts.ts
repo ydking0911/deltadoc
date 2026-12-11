@@ -20,19 +20,20 @@ export const COLORS = {
 }
 export type Palette = typeof COLORS
 
-/** 어두운 화면(앱)용. 바탕이 어두워 색을 한 단계 밝게 쓴다 */
+/** 어두운 화면(앱)용. 바탕이 어두워 색을 한 단계 밝게 쓴다. 글자·격자·바탕은 theme.css 토큰과 같은 값이다 */
 export const DARK: Palette = {
-  categorical: ['#5b9dff', '#ff8a4c', '#2dd4a7', '#f5b942', '#f28db8', '#4ade80', '#6ad0e6', '#ff6b6b'],
-  up: '#5b9dff',
+  // 파랑은 따뜻한 회색 바탕에서 튀지 않게 채도를 낮췄다 (--accent 와 같은 계열)
+  categorical: ['#5b93c9', '#ff8a4c', '#2dd4a7', '#f5b942', '#f28db8', '#4ade80', '#6ad0e6', '#ff6b6b'],
+  up: '#5b93c9',
   down: '#ff6b6b',
-  total: '#8b93a3',
-  ink: '#ececee',
-  ink2: '#a3a6ae',
-  grid: '#25272c',
-  axis: '#3d4149',
-  surface: '#18191c',
-  boxFill: 'rgba(91, 157, 255, 0.22)',
-  tooltip: { backgroundColor: '#212327', borderColor: '#34373e', textStyle: { color: '#ececee', fontSize: 12 } },
+  total: '#9c9a92', // 폭포의 시작·끝. 푸른 기 없는 회색
+  ink: '#f1efe8', // --text-1
+  ink2: '#b4b2a9', // --text-2
+  grid: '#3a3a37', // --surface-2
+  axis: '#55554f',
+  surface: '#2f2f2d', // --surface-1
+  boxFill: 'rgba(91, 147, 201, 0.24)',
+  tooltip: { backgroundColor: '#3a3a37', borderColor: '#454542', borderRadius: 12, textStyle: { color: '#f1efe8', fontSize: 12 } },
 }
 
 /** 클릭한 칸의 원본 위치를 되찾기 위한 표시. [계열, 점]. 박스플롯은 상자 하나가 모든 점이다 */

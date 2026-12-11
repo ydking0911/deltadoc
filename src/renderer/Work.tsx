@@ -435,7 +435,7 @@ function Cursors({ cursors }: { cursors: State['cursors'] }) {
         return (
           <div key={agent} className="cursor" style={{ ...tint(a.color), transform: `translate(${p.x}px, ${p.y}px)` }}>
             <svg width="14" height="16" viewBox="0 0 14 16">
-              <path d="M1 1 L13 8 L7 9 L4 15 Z" fill={a.color} stroke="#0d0e10" strokeWidth="1.2" />
+              <path d="M1 1 L13 8 L7 9 L4 15 Z" fill={a.color} stroke="#262624" strokeWidth="1.2" />
             </svg>
             <span>{a.name}</span>
           </div>
