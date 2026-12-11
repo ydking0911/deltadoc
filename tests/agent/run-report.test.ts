@@ -15,11 +15,12 @@ const tableLine: ChangeLine = { location: 'table', before: '37,700', after: '23,
 
 type Answerer = (r: ChoiceRequest) => ChoiceAnswer | Promise<ChoiceAnswer>
 
-/** 기본 답: op 카드만 넣고, 표현 A, 해석 첫 번째, 원인은 직접 쓰기, 전망은 비우기, 반영 */
+/** 기본 답: op 카드만 쓰고, 문장만, 표현 A, 해석 첫 번째, 원인은 직접 쓰기, 전망은 비우기, 반영 */
 const defaultAnswer: Answerer = (r) => {
-  if (r.kind === 'include') return { requestId: r.id, pick: r.card.id === 'op' ? 'yes' : 'no' }
+  if (r.kind === 'data') return { requestId: r.id, picks: r.cards.filter((c) => c.id === 'op').map((c) => c.id) }
+  if (r.kind === 'view') return { requestId: r.id, pick: 'text' }
   if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
-  if (r.kind === 'wording' || r.kind === 'interpretation') return { requestId: r.id, pick: r.options[0]!.id }
+  if (r.kind === 'wording' || r.kind === 'interpretation') return r.options[0] ? { requestId: r.id, pick: r.options[0].id } : { requestId: r.id, skip: true }
   if (r.kind === 'cause') return { requestId: r.id, write: '신규 사업 준비로 외주비가 늘었다' }
   return { requestId: r.id, skip: true }
 }
@@ -35,6 +36,10 @@ function fakeDeps(over: Partial<Deps<{ rows: string[] }, null, null>> = {}, answ
     wordings: () => [
       { id: 'A', label: '영업이익은 전분기 대비 38.2% 감소했다' },
       { id: 'B', label: '영업이익은 전분기 대비 감소했다' },
+    ],
+    views: () => [
+      { id: 'bar', label: '막대 비교', chart },
+      { id: 'text', label: '문장만' },
     ],
     tableLines: () => [tableLine],
     compose: async (s, ids) => [
@@ -69,7 +74,7 @@ describe('runReport', () => {
     const asked: string[] = []
     const plan = { stories: [{ title: '매출', cardIds: ['rev'], reason: '가장 큰 항목' }], skipped: [{ cardId: 'op', reason: '작다' }], requests: [] }
     const { events } = await run(
-      fakeDeps({ plan: async () => plan }, (r) => (r.kind === 'include' && asked.push(r.card.id), defaultAnswer(r))),
+      fakeDeps({ plan: async () => plan }, (r) => (r.kind === 'data' && asked.push(...r.cards.map((c) => c.id)), defaultAnswer(r))),
     )
     expect(asked).toEqual(['rev'])
     expect(events.find((e) => e.type === 'plan')).toMatchObject({ step: 'plan', agent: 'editor', plan })
@@ -87,11 +92,11 @@ describe('runReport', () => {
     await tick()
 
     const wait = events.at(-1)
-    expect(wait).toMatchObject({ type: 'wait', step: 'choose', request: { kind: 'include' } })
+    expect(wait).toMatchObject({ type: 'wait', step: 'choose', request: { kind: 'data' } })
     expect(events.some((e) => e.type === 'step' && e.step === 'changes')).toBe(false)
 
     // 이후 질문은 기본 답으로 받는다
-    broker.answer({ requestId: (wait as { request: ChoiceRequest }).request.id, pick: 'no' })
+    broker.answer({ requestId: (wait as { request: ChoiceRequest }).request.id, picks: [] })
     for (let i = 0; i < 20 && !events.some((e) => e.type === 'done'); i++) {
       await tick()
       const last = events.at(-1)
@@ -111,12 +116,55 @@ describe('runReport', () => {
     expect(events.at(-1)?.type).toBe('done')
   })
 
-  it('표현은 비워 둘 수 없다', async () => {
+  it('문장도 그래프·표도 고르지 않으면 그 이야기는 다루지 않는다', async () => {
+    let patched: ChangeLine[] = []
+    const answer: Answerer = (r) => (r.kind === 'wording' ? { requestId: r.id, skip: true } : defaultAnswer(r))
+    const { events } = await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }, answer))
+    expect(events.some((e) => e.type === 'wait' && e.request.kind === 'apply')).toBe(false)
+    expect(patched.map((l) => l.location)).toEqual(['table'])
+  })
+
+  it('그래프만 고르고 문장을 비우면 문장 없이 그래프를 반영할지 묻는다', async () => {
+    const seen: ChoiceRequest[] = []
+    const answer: Answerer = (r) => {
+      seen.push(r)
+      if (r.kind === 'view') return { requestId: r.id, pick: 'bar' }
+      if (r.kind === 'wording') return { requestId: r.id, skip: true }
+      return defaultAnswer(r)
+    }
+    await run(fakeDeps({}, answer))
+    expect(seen.map((r) => r.kind)).toEqual(['data', 'view', 'wording', 'apply', 'data'])
+    expect(seen[3]).toMatchObject({ kind: 'apply', lines: [], view: { id: 'bar' } })
+  })
+
+  it('데이터를 여러 개 고르면 표현 후보를 모두 보여주고, 고른 표현의 카드로 문장을 만든다', async () => {
+    const composed: string[] = []
+    const plan = { stories: [{ title: '이익과 매출', cardIds: ['op', 'rev'], reason: '' }], skipped: [], requests: [] }
+    const answer: Answerer = (r) => {
+      if (r.kind === 'data') return { requestId: r.id, picks: ['op', 'rev'] }
+      if (r.kind === 'wording') return { requestId: r.id, pick: 'rev/A' }
+      return defaultAnswer(r)
+    }
+    const { events } = await run(
+      fakeDeps(
+        {
+          plan: async () => plan,
+          wordings: (c) => [{ id: `${c.id}/A`, label: `${c.title} 문장` }],
+          compose: async (s, ids) => (composed.push(s.card.id), [{ location: `p-${s.card.id}`, before: '', after: s.card.title, basis: [], choiceIds: ids }]),
+        },
+        answer,
+      ),
+    )
+    const wording = events.find((e) => e.type === 'wait' && e.request.kind === 'wording')
+    expect(wording).toMatchObject({ request: { options: [{ id: 'op/A+rev/A', label: '영업이익 전분기 대비 -38.2% 문장 매출 전분기 대비 +1.8% 문장' }, { id: 'op/A' }, { id: 'rev/A' }] } })
+    expect(composed).toEqual(['rev'])
+  })
+
+  it('데이터 질문에 없는 카드를 고르면 다시 묻는다', async () => {
     let tries = 0
-    const answer: Answerer = (r) =>
-      r.kind === 'wording' && tries++ === 0 ? { requestId: r.id, skip: true } : defaultAnswer(r)
+    const answer: Answerer = (r) => (r.kind === 'data' && tries++ === 0 ? { requestId: r.id, picks: ['없음'] } : defaultAnswer(r))
     const { events } = await run(fakeDeps({}, answer))
-    expect(events.filter((e) => e.type === 'wait' && e.request.kind === 'wording')).toHaveLength(2)
+    expect(events.filter((e) => e.type === 'wait' && e.request.kind === 'data')).toHaveLength(3)
   })
 
   it('반영을 거절하면 그 카드를 다시 묻는다', async () => {

@@ -30,26 +30,34 @@ export interface Option {
   chart?: ChartSpec
   /** 문장의 숫자가 나온 계산 결과 ID. 검수가 이 안에서만 숫자를 대조한다 */
   basis?: string[]
+  /** 보여주기 선택지의 표. 첫 행이 머리 */
+  table?: string[][]
 }
 
-/** 6절 2~5번. include(1번)와 apply(6번)는 선택지 없이 예/아니오다 */
+/** 문장 질문. 표현을 비우면 문장을 넣지 않는다 */
 export type Question = 'wording' | 'interpretation' | 'cause' | 'outlook'
 
+/** 이야기 하나에 대해 묻는 순서: 쓸 데이터(data) → 그래프·표(view) → 문장(Question) → 반영(apply) */
 export type ChoiceRequest =
-  | { id: string; kind: 'include'; card: Card }
+  /** 이야기의 카드 중 쓸 것을 여러 개 고른다. 하나도 고르지 않으면 이 이야기를 다루지 않는다 */
+  | { id: string; kind: 'data'; story: { title: string; reason: string }; cards: Card[] }
+  /** 고른 데이터를 어떤 그래프나 표로 보일지. 선택지에 chart 또는 table이 붙고, 둘 다 없으면 문장만이다 */
+  | { id: string; kind: 'view'; cardIds: string[]; options: Option[] }
   | { id: string; kind: Question; cardId: string; options: Option[] }
   /** problems: 이 줄들의 검수 결과(근거에 없는 숫자, 남은 지난 값). 있으면 반영할 수 없고 다시 고른다 */
-  | { id: string; kind: 'apply'; cardId: string; lines: ChangeLine[]; problems: string[] }
+  | { id: string; kind: 'apply'; cardId: string; lines: ChangeLine[]; problems: string[]; view: Option }
 
-/** pick: 선택지 ID. include·apply는 'yes' | 'no'. write: 직접 쓴 글. skip: 비워 두기 */
+/** pick: 선택지 ID. apply는 'yes' | 'no'. picks: data에서 고른 카드 ID들. write: 직접 쓴 글. skip: 비워 두기 */
 export type ChoiceAnswer =
   | { requestId: string; pick: string }
+  | { requestId: string; picks: string[] }
   | { requestId: string; write: string }
   | { requestId: string; skip: true }
 
-/** 카드 하나에 대해 사용자가 고른 것. 고르지 않은 칸은 null */
+/** 카드 하나에 대해 사용자가 고른 것. 고르지 않은 칸은 null. card는 고른 표현이 나온 카드 */
 export interface Selection {
   card: Card
+  view?: Option
   wording: Picked
   interpretation: Picked | null
   cause: Picked | null

@@ -14,11 +14,16 @@ const fixture = (name: string) => readFileSync(path.resolve(import.meta.dirname,
 const q3 = `${fixture('q3-report.source.md').replace(/^\|(---\|)+$/m, (s) => s.replaceAll('---', ' --- '))}\n끝.\n`
 const { input } = await hanbit()
 
-/** include할 카드 ID와 표현(A/B). 나머지는 빼고, 해석·원인·전망은 비운다 */
+/** 쓸 카드 ID와 표현(A/B). 나머지는 빼고, 문장만, 해석·원인·전망은 비운다 */
 const answers = (pick: Record<string, 'A' | 'B'>) => (r: ChoiceRequest): ChoiceAnswer => {
-  if (r.kind === 'include') return { requestId: r.id, pick: r.card.id in pick ? 'yes' : 'no' }
+  if (r.kind === 'data') return { requestId: r.id, picks: r.cards.map((c) => c.id).filter((id) => id in pick) }
+  if (r.kind === 'view') return { requestId: r.id, pick: 'text' }
   if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
-  if (r.kind === 'wording') return { requestId: r.id, pick: `${r.cardId}/${pick[r.cardId]}` }
+  // 고른 카드들의 표현이 모두 맞는 후보 중 가장 많이 합친 것
+  if (r.kind === 'wording') {
+    const fits = r.options.filter((o) => o.id.split('+').every((part) => pick[part.slice(0, part.lastIndexOf('/'))] === part.slice(part.lastIndexOf('/') + 1)))
+    return { requestId: r.id, pick: fits.sort((a, b) => b.id.split('+').length - a.id.split('+').length)[0]!.id }
+  }
   return { requestId: r.id, skip: true }
 }
 

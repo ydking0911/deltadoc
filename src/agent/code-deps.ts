@@ -11,6 +11,7 @@ import { matchItems, reportItemsFromMarkdown, verifyPairs, type ItemPair } from 
 import { applyLines, blocks, bulletLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
+import { viewOptions } from '../core/view-options.ts'
 import { wordings } from '../core/wordings.ts'
 import type { Card, EditPlan } from '../shared/choices'
 import type { SourceRef } from '../shared/sources'
@@ -134,6 +135,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
     }),
+    views: (cards, c) => viewOptions(cards, c.input),
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
     // 표 숫자·한 줄 수치·숫자만 있는 글머리표는 숫자만 바꾸고, 지난 분기 설명 줄은 지운다. 사용자 선택 없이 들어간다
     tableLines: (c) => {
