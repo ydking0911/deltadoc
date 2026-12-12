@@ -23,7 +23,8 @@ if [ -f "$env_file" ]; then
 else
   echo "$env_file 이 없어 AI 후보 없이 띄웁니다" >&2
 fi
-docker run -d --name "$name" --restart unless-stopped --read-only --tmpfs /tmp \
+# 하루 AI 사용액(/data/ai-budget.json)은 이름 붙은 볼륨에 둬서 배포해도 그날 쓴 돈을 잊지 않는다
+docker run -d --name "$name" --restart unless-stopped --read-only --tmpfs /tmp -v deltadoc-demo-data:/data \
   ${env_args[@]+"${env_args[@]}"} -p "$bind:$port:8080" "$image" >/dev/null
 
 status=starting
