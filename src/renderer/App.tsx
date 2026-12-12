@@ -5,13 +5,13 @@ import { bridge } from '@bridge'
 import { useCallback, useState } from 'react'
 import { blocks } from '../core/report-lines'
 import type { ChangeLine } from '../shared/changes'
-import type { Loaded, NumbersFile as Numbers, RunOutput } from '../shared/run'
+import type { Loaded, NumbersFile as Numbers, ReportFile, RunOutput } from '../shared/run'
 import { ReportDoc } from './ReportDoc'
 import { Shell } from './ui'
 import { Work } from './Work'
 
 type Finish = Parameters<Parameters<typeof Work>[0]['onFinish']>[0]
-type Report = { name: string; text: string }
+type Report = ReportFile
 
 export function App() {
   const [screen, setScreen] = useState<'input' | 'work' | 'save'>('input')
@@ -116,7 +116,7 @@ function Input(p: { numbers: Numbers | null; report: Report | null; memo: string
               types={bridge.reportAccept.replaceAll('.', '').replaceAll(',', ' · ')}
               accept={bridge.reportAccept}
               file={p.report?.name}
-              facts={p.report ? `블록 ${blocks(p.report.text).length}개` : undefined}
+              facts={p.report ? (p.report.form ? [`양식 ${p.report.form.summary}`, ...p.report.form.stale.map((x) => `바꿀 곳: ${x}`)].join(' · ') : `블록 ${blocks(p.report.text).length}개`) : undefined}
               error={error.report}
               onFile={pickReport}
             />
@@ -195,7 +195,11 @@ function Save({ loaded, result, onBack }: { loaded: Loaded; result: Finish; onBa
         <main className="result">
           <div className="result-head">
             <h2>{bridge.outputName(loaded)}</h2>
-            <span className="tag" style={{ color: 'var(--ok)' }}>검수 통과 · 원본 그대로</span>
+            {out.form?.length ? (
+              <span className="tag" style={{ color: 'var(--warn)' }}>숫자 검수 통과 · 양식 다른 곳 {out.form.length}</span>
+            ) : (
+              <span className="tag" style={{ color: 'var(--ok)' }}>검수 통과 · 원본 양식 그대로</span>
+            )}
             <span className="spacer" />
             <button className="btn link" data-act="back" onClick={onBack}>처음으로</button>
             <button className="btn primary" data-act="save" onClick={save}>{bridge.saveLabel}</button>
@@ -255,6 +259,12 @@ function Save({ loaded, result, onBack }: { loaded: Loaded; result: Finish; onBa
                 <ReportDoc markdown={loaded.report} lines={out.lines} />
               </div>
             </div>
+          )}
+          {out.form && out.form.length > 0 && (
+            <details className="dropped" open>
+              <summary>지난 보고서 양식과 다른 곳 {out.form.length}개</summary>
+              {out.form.map((d) => <div key={d}>{d}</div>)}
+            </details>
           )}
           {result.dropped.length > 0 && (
             <details className="dropped">

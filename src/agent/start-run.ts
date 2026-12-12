@@ -13,6 +13,8 @@ export interface RunIo {
   /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다. DOCX는 수정 줄(lines)을 원본 자리에 쓴다 */
   patch(markdown: string, lines: ChangeLine[]): Promise<string>
   reread: CodeDepsInput['reread']
+  /** 저장한 파일을 ②의 양식과 대조한다 (쪽·칸·크기·머리글). 내용은 달라도 된다 */
+  checkForm?(output: string): Promise<string[]>
   views?: CodeDepsInput['views']
   proposePairs?: CodeDepsInput['proposePairs']
   proposeInterpretations?: CodeDepsInput['proposeInterpretations']
@@ -53,7 +55,7 @@ export function startRun(io: RunIo, on: RunCallbacks): RunHandle {
     },
     patch: async (lines: ChangeLine[]) => {
       const out = await deps.patch(lines)
-      on.saved({ markdown, lines, calc })
+      on.saved({ markdown, lines, calc, form: await io.checkForm?.(out) })
       return out
     },
   }

@@ -17,6 +17,8 @@ export interface NumbersFile {
 export interface ReportFile {
   name: string
   text: string
+  /** 양식 요약과 ④에서 바뀌어야 할 곳 (지난 기간의 머리글·날짜). 넣을 때 먼저 뽑는다 */
+  form?: { summary: string; stale: string[] }
 }
 
 /** 시작을 누를 때 화면이 들고 있는 것 */
@@ -33,6 +35,8 @@ export interface RunOutput {
   markdown: string
   lines: ChangeLine[]
   calc: CalcResult[]
+  /** 저장한 파일을 ②의 양식과 대조한 문제 (쪽 넘침, 빈 칸, 지난 머리글 등) */
+  form?: string[]
 }
 
 export interface RunCallbacks {

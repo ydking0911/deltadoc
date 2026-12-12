@@ -7,14 +7,17 @@ import aliasesJson from '../../config/item-aliases.json'
 import breakdowns from '../../config/breakdowns.json'
 import thresholds from '../../config/pattern-thresholds.json'
 import { csvCells } from '../adapters/csv/parse-csv'
-import { patchDocxBytes, readDocx } from '../adapters/docx/docx'
+import { patchDocxBytes, readDocx, readDocxForm } from '../adapters/docx/docx'
 import { patchHwpxBytes, readHwpx } from '../adapters/kordoc/hwpx'
 import { claudeLlm } from '../adapters/llm/claude'
 import { openaiLlm } from '../adapters/llm/openai'
 import { exampleMemo, replaySources } from '../adapters/llm/replay-sources'
 import { loadCells } from '../adapters/xlsx/read-cells'
 import { startRun } from '../agent/start-run'
+import { checkForm, formFromMarkdown, formStale, formSummary } from '../core/check-form'
 import { readNumbers, type BreakdownRule } from '../core/read-numbers'
+import { periodsOf, renamePeriod } from '../core/report-lines'
+import type { ReportForm } from '../shared/form'
 import type { ChangeLine } from '../shared/changes'
 import type { ChoiceAnswer } from '../shared/choices'
 import { CH, type SampleFiles } from '../shared/ipc'
@@ -31,6 +34,8 @@ interface Report {
   hwpx?: Uint8Array
   /** DOCX 원본 */
   docx?: Uint8Array
+  /** 양식. ④는 이 양식의 칸에 채우고, 저장한 뒤 이 양식과 대조한다 */
+  form: ReportForm
 }
 
 // 창 하나, 작업 하나. 마지막으로 읽은 두 파일과 지금 도는 실행을 기억한다
@@ -57,13 +62,13 @@ async function loadNumbers(file: string): Promise<NumbersFile> {
 async function loadReport(file: string): Promise<Report> {
   const name = path.basename(file)
   const data = await readFile(file)
-  if (/\.hwpx$/i.test(name)) return { name, markdown: await readHwpx(data), hwpx: data }
-  if (/\.docx$/i.test(name)) return { name, markdown: await readDocx(data), docx: data }
-  return { name, markdown: lf(data.toString('utf8')) }
+  if (/\.docx$/i.test(name)) return { name, markdown: await readDocx(data), docx: data, form: await readDocxForm(data) }
+  const markdown = /\.hwpx$/i.test(name) ? await readHwpx(data) : lf(data.toString('utf8'))
+  return { name, markdown, ...(/\.hwpx$/i.test(name) ? { hwpx: data } : {}), form: formFromMarkdown(markdown) }
 }
 
 /** 원본은 두고, 임시 폴더의 사본에 쓴다. 저장할 곳은 저장 화면에서 고른다 */
-async function writeCopy(report: Report, markdown: string, lines: ChangeLine[]): Promise<string> {
+async function writeCopy(report: Report, markdown: string, lines: ChangeLine[], periods: string[]): Promise<string> {
   const dir = path.join(app.getPath('temp'), 'deltadoc')
   await mkdir(dir, { recursive: true })
   const out = path.join(dir, report.name.replace(/(\.\w+)$/, '.이번분기$1'))
@@ -72,7 +77,8 @@ async function writeCopy(report: Report, markdown: string, lines: ChangeLine[]):
     if (patched.skipped.length) console.warn('[deltadoc] 반영하지 못한 곳:', patched.skipped)
     await writeFile(out, patched.data)
   } else if (report.docx) {
-    const patched = await patchDocxBytes(report.docx, lines)
+    const [from, to] = periods.slice(-2)
+    const patched = await patchDocxBytes(report.docx, lines, from && to ? (t) => renamePeriod(t, from, to) : undefined)
     if (patched.skipped.length) console.warn('[deltadoc] 반영하지 못한 곳:', patched.skipped)
     await writeFile(out, patched.data)
   } else {
@@ -86,7 +92,7 @@ const samples: Record<SampleId, { numbers: string; report: string; memo: string 
   nuri: { numbers: 'fixtures/numbers/nuri.xlsx', report: 'fixtures/hwpx/nuri-q3.source.md', memo: nuriMemo },
 }
 
-const toFile = (r: Report): ReportFile => ({ name: r.name, text: r.markdown })
+const toFile = (r: Report): ReportFile => ({ name: r.name, text: r.markdown, form: { summary: formSummary(r.form), stale: formStale(r.form) } })
 
 /** 키가 있는 쪽 LLM. 없으면 원인·전망만 저장해 둔 예시 응답을 재생한다 (한빛 예시 메모일 때) */
 function llmFor(memo: string) {
@@ -120,8 +126,9 @@ export function registerReportIpc(): void {
     const handle = startRun(
       {
         read: async () => ({ numbers: numbers.read.input, report: report.markdown, memo }),
-        patch: async (markdown, lines) => (session.output = await writeCopy(report, markdown, lines)),
+        patch: async (markdown, lines) => (session.output = await writeCopy(report, markdown, lines, periodsOf(numbers.read.input.items))),
         reread: async (file) => (await loadReport(file)).markdown,
+        checkForm: async (file) => checkForm(report.form, (await loadReport(file)).form, periodsOf(numbers.read.input.items).at(-2) ?? ''),
         views: !report.hwpx, // HWPX에는 그래프·표 블록을 넣지 못한다
         ...llm,
         aliases: aliasesJson.groups,
