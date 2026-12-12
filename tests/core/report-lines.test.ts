@@ -1,0 +1,188 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { calculate } from '../../src/core/calculate'
+import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
+import type { InterpretInput } from '../../src/core/interpret'
+import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
+import { applyLines, blocks, bulletLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { reviewNumbers } from '../../src/core/review'
+import { wordings } from '../../src/core/wordings'
+import type { Card, Selection } from '../../src/shared/choices'
+import { thresholds } from '../config'
+
+const fixture = (name: string) => readFileSync(path.resolve(import.meta.dirname, '../../fixtures/hwpx', name), 'utf8')
+// source.md 는 손으로 쓴 원본이라 kordoc이 HWPX를 읽은 모양(edited.md)과 두 군데 다르다: 끝의 "끝.", 표 구분 행 "| --- |"
+const q3 = `${fixture('q3-report.source.md').replace(/^\|(---\|)+$/m, (s) => s.replaceAll('---', ' --- '))}\n끝.\n`
+const q4 = fixture('q4-report.edited.md')
+
+let cell = 0
+const item = (name: string, values: number[], extra: Partial<ItemSeries> = {}): ItemSeries => ({
+  item: name,
+  unit: '백만원',
+  periods: values.map((value, i) => ({ label: `${i + 2}Q`, value, sources: [{ file: 'numbers', at: `손익!B${++cell}`, text: String(value) }] })),
+  ...extra,
+})
+
+// 합성 fixture(가상기업 한빛) 2Q, 3Q, 4Q
+const input: InterpretInput = {
+  items: [item('영업수익', [542_300, 520_100, 529_500]), item('영업비용', [503_900, 482_400, 506_200]), item('영업이익', [38_400, 37_700, 23_300], { profit: true })],
+  margin: { revenue: '영업수익', profit: '영업이익' },
+}
+const periods = ['2Q', '3Q', '4Q']
+const calc = calculate(input)
+const pairs = matchItems(input.items.map((s) => s.item), reportItemsFromMarkdown(q3)).pairs
+
+const pickA = (card: Card): Selection => ({
+  card,
+  wording: { option: wordings(card, calc).find((o) => o.id.endsWith('/A'))! },
+  interpretation: null,
+  cause: null,
+  outlook: null,
+})
+
+describe('report-lines', () => {
+  it('합성 3분기 보고서 + 고른 A 문장 → 합성 4분기 보고서와 같다', () => {
+    const cards = findPatterns({ ...input, mentioned: mentionedItems(q3, pairs) }, thresholds)
+    // 영업수익은 +1.8%라 급변이 아니지만, 지난 보고서에 문장이 있으므로 카드가 나온다
+    expect(cards.map((c) => c.id)).toContain('qoq:영업수익')
+    const chosen = ['qoq:영업수익', 'qoq:영업이익'].map((id) => cards.find((c) => c.id === id)!)
+    const table = tableLines(q3, calc, pairs, periods)
+    const lines = mergeLines([...table, ...chosen.map((c, i) => paragraphLine(q3, pickA(c), [`q${i}`], pairs))])
+    expect(lines).toHaveLength(14) // 제목, 표 머리 2칸, 표 숫자 9칸, 문장 2개 (기획서 9.1과 같은 14곳)
+    expect(blocks(applyLines(q3, lines))).toEqual(blocks(q4))
+    expect(reviewNumbers(lines, calc)).toEqual([])
+    expect(staleValues(q3, lines, calc, '3Q', periods)).toEqual([])
+  })
+
+  it('영업수익 문장을 고르지 않으면 지난 값이 남은 문단을 잡는다', () => {
+    const cards = findPatterns(input, thresholds)
+    const lines = [...tableLines(q3, calc, pairs, periods), paragraphLine(q3, pickA(cards.find((c) => c.id === 'qoq:영업이익')!), ['q1'], pairs)]
+    expect(staleValues(q3, lines, calc, '3Q', periods)).toEqual([
+      'b5: 지난 값 "4.1%"가 남아 있다 (rate:영업수익:2Q→3Q)',
+      'b5: 지난 값 "520,100"가 남아 있다 (value:영업수익:3Q)',
+    ])
+  })
+
+  it('이익률 카드는 영업이익 문단에 합친다', () => {
+    const cards = findPatterns(input, thresholds)
+    const qoq = paragraphLine(q3, pickA(cards.find((c) => c.id === 'qoq:영업이익')!), ['q1'], pairs)
+    const margin = paragraphLine(q3, pickA(cards.find((c) => c.id === 'margin:영업이익')!), ['q2'], pairs)
+    const [merged] = mergeLines([qoq, margin])
+    expect(merged!.after).toBe('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 영업이익률은 7.2%에서 4.4%로 2.8%p 하락했습니다.')
+    expect(merged!.choiceIds).toEqual(['q1', 'q2'])
+    expect(reviewNumbers([merged!], calc)).toEqual([])
+  })
+
+  it('보고서에 문단이 없는 항목은 마지막 항목 문단 뒤에 새 문단으로 넣는다', () => {
+    const cards = findPatterns({ ...input, mentioned: ['영업비용'] }, thresholds)
+    const l = paragraphLine(q3, pickA(cards.find((c) => c.id === 'qoq:영업비용')!), ['q1'], pairs)
+    expect(l.location).toBe('b6+영업비용')
+    expect(blocks(applyLines(q3, [l]))[7]).toBe('영업비용은 전분기 대비 4.9% 증가한 506,200백만원입니다.')
+  })
+
+  it('문단이 없는 항목이 여럿이면 항목마다 고른 순서대로 따로 문단을 만든다', () => {
+    const md = q3.replace(/영업수익은 전분기 대비[^\n]*\n\n/, '') // 영업수익 문단도 없는 보고서
+    const cards = findPatterns({ ...input, mentioned: ['영업비용', '영업수익'] }, thresholds)
+    const card = (id: string) => cards.find((c) => c.id === id)!
+    const lines = mergeLines([
+      paragraphLine(md, pickA(card('qoq:영업비용')), ['q1'], pairs),
+      paragraphLine(md, pickA(card('qoq:영업수익')), ['q2'], pairs),
+    ])
+    expect(lines.map((l) => l.location)).toEqual(['b5+영업비용', 'b5+영업수익'])
+    expect(blocks(applyLines(md, lines)).slice(6, 8)).toEqual([
+      '영업비용은 전분기 대비 4.9% 증가한 506,200백만원입니다.',
+      '영업수익은 전분기 대비 1.8% 증가한 529,500백만원입니다.',
+    ])
+  })
+
+  it('지난 글이 위치의 글과 다르면 반영하지 않는다', () => {
+    expect(() => applyLines(q3, [{ location: 'b5', before: '다른 글', after: 'x', basis: [], choiceIds: [] }])).toThrow('지난 글이 다르다')
+    expect(() => applyLines(q3, [{ location: 'b99', before: '', after: 'x', basis: [], choiceIds: [] }])).toThrow('보고서에 없는 위치')
+  })
+
+  it('글머리표는 줄 단위로 고치고 지운다. 지운 줄이 있어도 뒤 줄 번호는 그대로, 다 지운 블록은 빠진다', () => {
+    const md = '# 제목\n\n- 가\n- 나\n- 다\n\n1) 각주\n\n끝'
+    const l = (location: string, before: string, after: string) => ({ location, before, after, basis: [], choiceIds: [] })
+    expect(applyLines(md, [l('b1:l0', '- 가', ''), l('b1:l2', '- 다', '- 라'), l('b2:l0', '1) 각주', '')])).toBe('# 제목\n\n- 나\n- 라\n\n끝\n')
+    expect(() => applyLines(md, [l('b1:l1', '- 가', '')])).toThrow('지난 글이 다르다')
+  })
+
+  it('이번 기간이 이미 있는 표, 연도 붙은 머리(3Q24)는 건드리지 않는다', () => {
+    expect(tableLines(q4, calc, pairs, periods)).toEqual([])
+    expect(tableLines(q3.replace('| 2분기 | 3분기 |', '| 2Q24 | 3Q24 |'), calc, pairs, periods)).toEqual([])
+  })
+
+  it('이익률 행은 계산한 이익률과 %p로 채우고, 단위 글자(%pt)는 지난 칸을 따른다', () => {
+    const md = q3.replace('| 영업이익 | 38,400 | 37,700 | -1.8% |', '| 영업이익 | 38,400 | 37,700 | -1.8% |\n| 영업이익률 | 7.1% | 7.2% | +0.2%pt |')
+    const p = matchItems(numberNames(input), reportItemsFromMarkdown(md)).pairs
+    expect(p.find((x) => x.report === '영업이익률')).toMatchObject({ numbers: '영업이익률', how: 'same' })
+    const lines = tableLines(md, calc, p, periods)
+    expect(blocks(applyLines(md, lines))[2]).toContain('| 영업이익률 | 7.2% | 4.4% | -2.8%pt |')
+    expect(reviewNumbers(lines, calc)).toEqual([])
+    // 이익률 문장을 고치지 않으면 지난 이익률이 남은 것을 잡는다
+    const withPara = `${md}\n\n영업이익률은 7.2%입니다.\n`
+    expect(staleValues(withPara, tableLines(withPara, calc, p, periods), calc, '3Q', periods)).toContain('b8: 지난 값 "7.2%"가 남아 있다 (margin:영업이익률:3Q)')
+  })
+
+  it('표에 "적자 지속" 같은 말 표기가 있으면 띄어쓰기까지 따르고, 둘 다 적자인 대비 칸도 말로 쓴다', () => {
+    const loss: InterpretInput = { items: [item('영업이익', [-1_000, -2_000, -500], { profit: true }), item('영업수익', [542_300, 520_100, -100])] }
+    const md = q3.replace('| 영업이익 | 38,400 | 37,700 | -1.8% |', '| 영업이익 | -1,000 | -2,000 | 적자 지속 |')
+    const cell = (loc: string) => tableLines(md, calculate(loss), pairs, periods).find((l) => l.location === loc)?.after
+    expect([cell('b2:r4:c3'), cell('b2:r2:c3')]).toEqual(['적자 지속', '적자 전환'])
+  })
+
+  it('증감률이 없으면(흑자 → 적자) 대비 칸에 지난 증감률을 남기지 않는다', () => {
+    const flip: InterpretInput = { items: [item('영업이익', [38_400, 37_700, -5_000], { profit: true })] }
+    const c = calculate(flip)
+    const cellOf = (ls: ReturnType<typeof tableLines>) => ls.find((l) => l.location === 'b2:r4:c3')
+    expect(cellOf(tableLines(q3, c, pairs, periods))).toMatchObject({ before: '-1.8%', after: '적자전환', basis: ['value:영업이익:3Q', 'value:영업이익:4Q'] })
+  })
+})
+
+describe('compareReports (9단계 결과 확인)', () => {
+  const md = '# 제목\n\n| 항목 | 3분기 |\n|---|---|\n| 영업이익 | 23,300 |\n\n영업이익은 23,300백만원입니다.\n'
+
+  it('띄어쓰기 수와 표 구분 줄 모양이 달라도 같다고 본다', () => {
+    const got = '# 제목\n\n| 항목 |  3분기 |\n| --- | --- |\n| 영업이익 | 23,300 |\n\n영업이익은  23,300백만원입니다.\n'
+    expect(compareReports(md, got)).toEqual([])
+  })
+
+  it('다른 칸에 들어간 숫자, 바뀐 문단, 빠진 블록을 잡는다', () => {
+    const got = '# 제목\n\n| 항목 | 3분기 |\n|---|---|\n| 23,300 | 영업이익 |\n\n영업이익은 23,000백만원입니다.\n'
+    expect(compareReports(md, got)).toEqual([
+      '2번째 블록 표 2행 1열: 기대 "영업이익" / 결과 "23,300"',
+      '2번째 블록 표 2행 2열: 기대 "23,300" / 결과 "영업이익"',
+      '3번째 블록: 기대 "영업이익은 23,300백만원입니다." / 결과 "영업이익은 23,000백만원입니다."',
+    ])
+    expect(compareReports(md, '# 제목\n')).toHaveLength(2)
+    expect(compareReports(md, `${md}\n덧붙은 문단\n`)).toEqual(['4번째 블록: 기대하지 않은 글 "덧붙은 문단"'])
+  })
+})
+
+describe('지난해 같은 분기 값이 없을 때 (카카오처럼 한 해 분기만)', () => {
+  const pt = (label: string, value: number) => ({ label, value, sources: [{ file: 'numbers' as const, at: `손익!${label}`, text: String(value) }] })
+  const yearOnly: InterpretInput = {
+    items: [{ ...item('영업수익', [2_003, 1_919, 1_953]), yoy: { before: pt('2023', 7_557), after: pt('2024', 7_864) } }],
+  }
+  const c = calculate(yearOnly)
+  const md = [
+    '# 가상 2024년 3분기 실적',
+    '영업수익 +7% YoY, -4.2% QoQ',
+    '- (YoY) 영업수익 +7%, 광고 회복',
+    '| 항목 | 2Q | 3Q | YoY | QoQ |\n|---|---|---|---|---|\n| 영업수익 | 2,003 | 1,919 | 7% | -4% |',
+  ].join('\n\n')
+  const ps = matchItems(['영업수익'], reportItemsFromMarkdown(md)).pairs
+
+  it('표의 YoY 칸은 전분기 대비 값을 넣지 않고 "-"로 비운다', () => {
+    const row = blocks(applyLines(md, tableLines(md, c, ps, periods))).at(-1)!.split('\n')[2]
+    expect(row).toBe('| 영업수익 | 1,919 | 1,953 | - | +2% |')
+  })
+
+  it('한 줄 수치의 모르는 YoY는 지난 값이라 빼고, 설명 글머리표는 지운다', () => {
+    const [fig] = figureLines(md, c, ps, periods)
+    expect(fig).toMatchObject({ location: 'b1', after: '영업수익 +1.8% QoQ │ FY24 +4% YoY' })
+    expect(reviewNumbers([fig!], c)).toEqual([])
+    expect(bulletLines(md, c, ps, periods).cleared).toMatchObject([{ location: 'b2:l0', after: '' }])
+  })
+})

@@ -1,0 +1,58 @@
+// 실행 하나를 시작한다. 웹 데모(브라우저)와 앱(메인 프로세스)이 같이 쓴다.
+// 다른 것은 io뿐이다: 파일 읽기, 사본에 쓰기, 다시 읽기, LLM 네 곳(없으면 코드만으로 돈다).
+import type { CalcResult } from '../core/calculate.ts'
+import type { Thresholds } from '../core/find-patterns.ts'
+import type { ChangeLine } from '../shared/changes'
+import type { RunCallbacks, RunHandle } from '../shared/run'
+import { createChoiceBroker } from './choice-broker.ts'
+import { codeDeps, type CodeDepsInput } from './code-deps.ts'
+import { runReport } from './run-report.ts'
+
+export interface RunIo {
+  read: CodeDepsInput['read']
+  /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다 */
+  patch(markdown: string): Promise<string>
+  reread: CodeDepsInput['reread']
+  proposePairs?: CodeDepsInput['proposePairs']
+  proposeInterpretations?: CodeDepsInput['proposeInterpretations']
+  proposeSources?: CodeDepsInput['proposeSources']
+  polish?: CodeDepsInput['polish']
+  aliases: string[][]
+  thresholds: Thresholds
+}
+
+export function startRun(io: RunIo, on: RunCallbacks): RunHandle {
+  const broker = createChoiceBroker()
+  const abort = new AbortController()
+  let calc: CalcResult[] = []
+  let markdown = ''
+  const deps = codeDeps({
+    read: io.read,
+    aliases: io.aliases,
+    thresholds: io.thresholds,
+    ask: (r) => broker.ask(r),
+    patch: (md) => ((markdown = md), io.patch(md)),
+    reread: io.reread,
+    proposePairs: io.proposePairs,
+    proposeInterpretations: io.proposeInterpretations,
+    proposeSources: io.proposeSources,
+    polish: io.polish,
+    onDropped: on.dropped,
+  })
+  const run = {
+    ...deps,
+    calculate: (m: Parameters<typeof deps.calculate>[0]) => {
+      const c = deps.calculate(m)
+      calc = c.calc
+      on.calc(c.calc, deps.tableLines(c))
+      return c
+    },
+    patch: async (lines: ChangeLine[]) => {
+      const out = await deps.patch(lines)
+      on.saved({ markdown, lines, calc })
+      return out
+    },
+  }
+  void runReport(run, on.event, abort.signal)
+  return { answer: (a) => broker.answer(a), stop: () => abort.abort() }
+}

@@ -1,0 +1,7 @@
+{
+  "description": "패턴 기준값 (기획서 v0.2 5.1절). 코드에 박지 않는다 (CONVENTIONS).",
+  "jumpPct": 10,
+  "flatPct": 1,
+  "streak": 3,
+  "marginPp": 1
+}

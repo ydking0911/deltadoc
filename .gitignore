@@ -1,0 +1,46 @@
+# AI 도구의 작업 상태
+.omc/
+.claude/
+.claude/settings.local.json
+
+# 의존성
+node_modules/
+
+# 빌드 결과물
+dist/
+out/
+release/
+build/
+*.tsbuildinfo
+
+# 환경 변수와 시크릿 (.env.example 만 커밋한다)
+.env
+.env.*
+!.env.example
+
+# 실제 기업 공시 자료 (참고용, 커밋하지 않는다. 합성 데이터는 fixtures/ 에 둔다)
+data/
+
+# 테스트
+coverage/
+
+# 로그
+*.log
+npm-debug.log*
+
+# 프로그램이 만든 결과 문서 (합성 데이터는 fixtures/ 에 둔다)
+output/
+tmp/
+
+# 한글·오피스 임시 파일
+~$*
+*.tmp
+*.bak
+
+# 편집기와 OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
