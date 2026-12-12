@@ -281,6 +281,21 @@ describe('runReport', () => {
     expect(patched).toContainEqual(cleared)
   })
 
+  it('수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 숫자가 아닌 답은 다시 묻고, 적은 값은 그 글이 근거다', async () => {
+    let patched: ChangeLine[] = []
+    const blanks: ChangeLine[] = ['b3:r2:c1', 'b3:r3:c1'].map((location) => ({ location, before: '472', after: '', basis: [], choiceIds: [] }))
+    const fills: ChoiceRequest[] = []
+    const answers = ['모름', '481']
+    const deps = fakeDeps(
+      { tableLines: () => blanks.map((b) => ({ ...b })), cellName: (loc) => `영업비용 · ${loc}`, patch: async (l) => ((patched = l), 'out.hwpx') },
+      (r) => (r.kind === 'fill' ? (fills.push(r), r.location === 'b3:r2:c1' ? { requestId: r.id, write: answers.shift()! } : { requestId: r.id, skip: true }) : defaultAnswer(r)),
+    )
+    expect((await run(deps)).output).toBe('out.hwpx')
+    expect(fills.map((r) => r.kind === 'fill' && [r.location, r.label])).toEqual([['b3:r2:c1', '영업비용 · b3:r2:c1'], ['b3:r2:c1', '영업비용 · b3:r2:c1'], ['b3:r3:c1', '영업비용 · b3:r3:c1']])
+    expect(patched).toContainEqual({ ...blanks[0], after: '481', basis: ['사람이 적은 값 481'] })
+    expect(patched).toContainEqual(blanks[1]) // 비워 둔 칸
+  })
+
   it('해석 후보와 원인·전망 후보를 동시에 만든다', async () => {
     const started: string[] = []
     let release!: () => void
