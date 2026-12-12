@@ -6,12 +6,15 @@ import type {
   Card,
   ChoiceAnswer,
   ChoiceRequest,
+  EditPlan,
   Option,
   Picked,
   Question,
   Selection,
 } from '../shared/choices'
+import { codePlan } from '../core/edit-plan.ts'
 import { mergeLines } from '../core/report-lines.ts'
+import { parseNumber } from '../core/parse-number.ts'
 
 export interface SourceOptions {
   cause: Option[]
@@ -31,10 +34,18 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   interpret(cards: Card[], calc: Calc): Promise<Record<string, Option[]>>
   /** 4. 원인·전망 후보 (사용자 자료에서, 출처 검사를 거친 것만). 카드 ID → 선택지 */
   findSources(cards: Card[]): Promise<Record<string, SourceOptions>>
+  /** 5. 편집 계획 (편집장). 다룰 이야기의 순서대로 묻고, 다루지 않을 카드는 묻지 않는다. 없으면 카드 순서대로 모두 묻는다 */
+  plan?(cards: Card[], calc: Calc): Promise<EditPlan>
+  /** 고른 데이터로 그릴 수 있는 그래프·표. 마지막은 문장만(chart·table 없음) */
+  views(cards: Card[], calc: Calc): Option[]
+  /** 고른 그래프·표를 넣는 줄. at은 같은 이야기의 문장 줄 위치(없으면 그 항목 문단 뒤). 문장만이면 null */
+  viewLine(view: Option, card: Card, requestIds: string[], at?: string): ChangeLine | null
   /** 6절 2번의 A·B 표현 */
   wordings(card: Card, calc: Calc): Option[]
   /** 코드가 사용자 선택 없이 넣는 줄: 표·한 줄 수치의 숫자 갱신, 지난 분기 설명 줄(글머리표·각주) 지우기 */
   tableLines(calc: Calc): ChangeLine[]
+  /** 표·차트 칸의 이름("영업비용 · 인건비 · 3Q23"). 값이 없어 비울 칸을 물을 때 보인다 */
+  cellName?(location: string, table: ChangeLine[]): string
   /** 6. 카드 하나의 선택으로 수정 줄을 만든다. attempt는 1부터, 재시도면 다듬기를 끄는 등에 쓴다 */
   compose(selection: Selection, requestIds: string[], attempt: number): Promise<ChangeLine[]>
   /** 7. 검수. 문제 목록, 없으면 빈 배열 */
@@ -52,13 +63,14 @@ type NewRequest = ChoiceRequest extends infer R ? (R extends ChoiceRequest ? Omi
 export const MAX_REVIEW = 3
 export const MAX_VERIFY = 2
 
+// node 로 바로 돌리는 스크립트(check-pipeline)가 읽을 수 있게 매개변수 속성을 쓰지 않는다
 export class AgentStop extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly detail?: string,
-  ) {
+  readonly code: string
+  readonly detail?: string
+  constructor(code: string, message: string, detail?: string) {
     super(message)
+    this.code = code
+    this.detail = detail
   }
 }
 
@@ -104,47 +116,97 @@ export async function runReport<L extends { rows: string[] }, M, C>(
     enter('candidates')
     const cards = deps.findPatterns(calc)
     for (const card of cards) emit({ type: 'card', step, agent: 'calc', card })
-    // 해석(초록)과 원인·전망(파랑)은 서로 기다리지 않는다
+    // 해석(초록), 원인·전망(파랑), 편집 계획(편집장)은 서로 기다리지 않는다
     cursor('calc', { panel: 'side' })
     cursor('find', { panel: 'report' })
-    const [interpretations, sources] = await untilAborted(
-      Promise.all([deps.interpret(cards, calc), deps.findSources(cards)]),
+    if (deps.plan) cursor('editor', { panel: 'side' })
+    const [interpretations, sources, planned] = await untilAborted(
+      Promise.all([deps.interpret(cards, calc), deps.findSources(cards), deps.plan?.(cards, calc)]),
       signal,
     )
 
+    enter('plan')
+    const byId = new Map(cards.map((c) => [c.id, c]))
+    // 계획이 없으면(키 없음) 같은 항목끼리 카드 순서대로 묶는다. 화면도 이 묶음으로 보여준다
+    const plan = planned ?? codePlan(cards)
+    emit({ type: 'plan', step, agent: planned ? 'editor' : 'calc', plan })
+
     enter('choose')
     const approved: ChangeLine[] = []
-    const chosen: { selection: Selection; ids: string[] }[] = []
-    for (const card of cards) {
-      const include = await ask({ kind: 'include', card })
-      if (pickOf(include.answer) !== 'yes') continue
+    // selection이 없으면 문장 없이 그래프·표만 넣은 이야기다
+    const chosen: { selection: Selection | null; ids: string[]; card: Card; view: Option }[] = []
+    const storyLines = async (c: (typeof chosen)[number], attempt: number) => {
+      const lines = c.selection ? await deps.compose(c.selection, c.ids, attempt) : []
+      const v = deps.viewLine(c.view, c.card, c.ids, lines[0]?.location)
+      return v ? [...lines, v] : lines
+    }
+    // 이야기마다 쓸 데이터 → 그래프·표 → 문장 → 반영 순서로 묻는다. 계획이 없으면 같은 항목끼리 카드 순서대로
+    for (const story of plan.stories) {
+      const storyCards = story.cardIds.map((id) => byId.get(id)!)
+      const data = await ask({ kind: 'data', story: { title: story.title, reason: story.reason }, cards: storyCards })
+      const picks = 'picks' in data.answer ? data.answer.picks : []
+      const picked = storyCards.filter((c) => picks.includes(c.id))
+      if (!picked.length) continue
 
       for (;;) {
-        const ids = [include.id]
-        const question = async (kind: Question, options: Option[]): Promise<Picked | null> => {
-          const { id, answer } = await ask({ kind, cardId: card.id, options })
+        const ids = [data.id]
+        const views = deps.views(picked, calc)
+        // 넣을 수 있는 것이 문장뿐이면(HWPX) 묻지 않는다
+        let view = views[0]!
+        if (views.length > 1) {
+          const shown = await ask({ kind: 'view', cardIds: picked.map((c) => c.id), options: views })
+          ids.push(shown.id)
+          view = views.find((o) => o.id === pickOf(shown.answer))!
+        }
+        const question = async (kind: Question, cardId: string, options: Option[]): Promise<Picked | null> => {
+          const { id, answer } = await ask({ kind, cardId, options })
           ids.push(id)
           return toPicked(answer, options)
         }
-        const wording = await question('wording', deps.wordings(card, calc))
-        const selection: Selection = {
-          card,
-          wording: wording!, // isValid가 wording의 skip을 막는다
-          interpretation: await question('interpretation', interpretations[card.id] ?? []),
-          cause: await question('cause', sources[card.id]?.cause ?? []),
-          outlook: await question('outlook', sources[card.id]?.outlook ?? []),
+        // 표현은 고른 카드들의 문장을 모두 보여주고, 둘 이상이면 A 문장을 이은 것을 맨 앞에 둔다. 고른 표현의 첫 카드로 해석·원인·전망을 묻는다
+        const wordings = picked.map((c) => deps.wordings(c, calc))
+        const parts = wordings.filter((w) => w.length).map((w, i, all) => {
+          // 뒤 문장이 같은 주어면 숫자 없는 B에서 주어를 빼서 잇는다 ("미디어는 … 55십억원입니다. 4분기 연속 감소했습니다.")
+          const subject = all[0]![0]!.label.split(' ')[0]!
+          const b = w[1]
+          if (i === 0 || !b || w[0]!.label.split(' ')[0] !== subject) return w[0]!
+          return { ...b, label: b.label.slice(subject.length).trim() }
+        })
+        // 개조식 문장("▪ (QoQ) 매출 -4%")이 같은 머리면 머리를 한 번만 쓰고 쉼표로 잇는다 ("▪ (QoQ) 매출 -4%, 플랫폼 부문 -1%")
+        const firsts = wordings.filter((w) => w.length).map((w) => w[0]!)
+        const head = (o: Option) => /^\S \((?:YoY|QoQ)\) /.exec(o.label)?.[0]
+        const tag = firsts[0] && head(firsts[0])
+        const noted = tag !== undefined && firsts.every((o) => head(o) === tag)
+        const join = noted ? firsts : parts
+        const label = noted ? `${tag}${firsts.map((o) => o.label.slice(tag.length)).join(', ')}` : parts.map((o) => o.label).join(' ')
+        const joined: Option[] = join.length > 1 ? [{ id: join.map((o) => o.id).join('+'), label, basis: join.flatMap((o) => o.basis ?? []) }] : []
+        const wording = await question('wording', picked[0]!.id, [...joined, ...wordings.flat()])
+        if (!wording && !view.chart && !view.table) break // 문장도 그래프·표도 없으면 다루지 않는다
+        let selection: Selection | null = null
+        let card = picked[0]!
+        if (wording) {
+          card = ('option' in wording && picked.find((c) => wording.option.id.startsWith(`${c.id}/`))) || card
+          selection = {
+            card,
+            view,
+            wording,
+            interpretation: await question('interpretation', card.id, interpretations[card.id] ?? []),
+            cause: await question('cause', card.id, sources[card.id]?.cause ?? []),
+            outlook: await question('outlook', card.id, sources[card.id]?.outlook ?? []),
+          }
         }
-        const lines = await deps.compose(selection, ids, 1)
+        const story = { selection, ids, card, view }
+        const lines = await storyLines(story, 1)
         for (const line of lines) cursor('edit', { panel: 'report', target: line.location })
-        // 반영 전에 이 카드가 고치는 곳만 검수해 보여준다. 직접 쓴 문장의 틀린 숫자는 다시 만들어도 같으므로 사용자가 고쳐야 한다
+        // 반영 전에 이 이야기가 고치는 곳만 검수해 보여준다. 직접 쓴 문장의 틀린 숫자는 다시 만들어도 같으므로 사용자가 고쳐야 한다
         for (const line of lines) cursor('review', { panel: 'report', target: line.location })
         const here = new Set(lines.map((l) => l.location))
         const problems = deps.review(mergeLines([...deps.tableLines(calc), ...approved, ...lines])).filter((p) => here.has(p.slice(0, p.indexOf(':'))))
-        const apply = await ask({ kind: 'apply', cardId: card.id, lines, problems })
+        const apply = await ask({ kind: 'apply', cardId: card.id, lines, problems, view })
         if (pickOf(apply.answer) === 'yes') {
           ids.push(apply.id)
           approved.push(...lines)
-          chosen.push({ selection, ids })
+          chosen.push(story)
           break
         }
       }
@@ -152,6 +214,13 @@ export async function runReport<L extends { rows: string[] }, M, C>(
 
     enter('changes')
     const table = deps.tableLines(calc)
+    // 수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 적은 값은 그 글이 근거다
+    for (const [k, l] of table.entries()) {
+      if (!/:r\d+:c\d+$/.test(l.location) || l.after !== '' || l.before === '') continue
+      const label = deps.cellName?.(l.location, table) ?? l.location
+      const { answer } = await ask({ kind: 'fill', location: l.location, label, before: l.before })
+      if ('write' in answer) table[k] = { ...l, after: answer.write.trim(), basis: [`사람이 적은 값 ${answer.write.trim()}`] }
+    }
     // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다
     let lines = mergeLines([...table, ...approved])
     const allowed = new Set(chosen.flatMap((c) => c.ids))
@@ -163,7 +232,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       if (problems.length === 0) break
       emit({ type: 'review-failed', step, attempt, problems })
       if (attempt >= MAX_REVIEW) throw new AgentStop('REVIEW_FAILED', '검수를 통과하지 못했습니다', problems.join('\n'))
-      const recomposed = await Promise.all(chosen.map((c) => deps.compose(c.selection, c.ids, attempt + 1)))
+      const recomposed = await Promise.all(chosen.map((c) => storyLines(c, attempt + 1)))
       lines = mergeLines([...table, ...recomposed.flat()])
     }
 
@@ -195,14 +264,17 @@ function pickOf(answer: ChoiceAnswer): string | undefined {
 }
 
 function isValid(request: ChoiceRequest, answer: ChoiceAnswer): boolean {
-  if (request.kind === 'include' || request.kind === 'apply') {
+  if (request.kind === 'fill') return 'skip' in answer || ('write' in answer && parseNumber(answer.write) !== null)
+  if (request.kind === 'apply') {
     const pick = pickOf(answer)
-    if (request.kind === 'apply' && request.problems.length) return pick === 'no' // 검수에 걸린 줄은 반영할 수 없다
+    if (request.problems.length) return pick === 'no' // 검수에 걸린 줄은 반영할 수 없다
     return pick === 'yes' || pick === 'no'
   }
+  if (request.kind === 'data') return 'picks' in answer && answer.picks.every((id) => request.cards.some((c) => c.id === id))
   if ('pick' in answer) return request.options.some((o) => o.id === answer.pick)
+  if (request.kind === 'view') return false // 그래프·표·문장만 중 하나는 골라야 한다
   if ('write' in answer) return answer.write.trim().length > 0
-  return request.kind !== 'wording' // 표현은 비워 둘 수 없다
+  return 'skip' in answer
 }
 
 function toPicked(answer: ChoiceAnswer, options: Option[]): Picked | null {
