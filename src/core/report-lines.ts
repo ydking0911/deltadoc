@@ -2,6 +2,7 @@
 // 위치: b{n} 은 빈 줄로 나눈 n번째 블록(제목·문단), b{n}:r{행}:c{열} 은 표 칸, b{n}:l{k} 는 글머리표 블록의 k번째 줄(빈 글이면 지움),
 // b{n}+ 는 n번째 블록 뒤에 새 문단.
 // 8단계는 applyLines 로 고친 마크다운을 형식 어댑터(HWPX는 kordoc patch)에 넘긴다.
+import { parseNumber } from './parse-number.ts'
 import type { ChangeLine } from '../shared/changes'
 import type { Picked, Selection } from '../shared/choices'
 import type { CalcResult } from './calculate.ts'
@@ -399,6 +400,56 @@ export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
 }
 
 /** 수정 줄을 마크다운에 반영한다. 지난 글이 위치의 글과 다르면 멈춘다 (엉뚱한 자리를 고치지 않게) */
+/** 차트 데이터 표: 행이 기간, 열이 항목인 표(kordoc이 DOCX 차트를 읽은 모양 "| 항목 | 콘텐츠 | 플랫폼 | 합계 |" + "| 2Q23 | 1054 | ..."). 첫 열이 모두 기간이다 */
+export function isChartData(b: string): boolean {
+  if (!isTable(b)) return false
+  const rows = b.split('\n').map(cells).filter((r) => !/^:?-+:?$/.test(r[0] ?? ''))
+  return rows.length > 2 && rows.slice(1).every((r) => period(r[0] ?? '') !== undefined) && rows[0]!.slice(1).every((h) => period(h) === undefined)
+}
+/**
+ * 차트 데이터 갱신 줄. 사용자 선택 없이 들어간다.
+ * 차트 열은 이름이 아니라 값으로 수치 파일 항목을 찾는다: 겹치는 기간의 지난 값이 모두 같은(반올림 차이까지) 항목이 하나뿐이면 그 항목이다.
+ * 차트 이름은 줄여 쓰고("플랫폼"), 같은 이름이 다른 뜻이고("종속회사" 영업이익 / 인원), 합계 열이 보인 항목의 합이 아닐 때가 있어서다.
+ * 행(기간)을 한 기간 밀고, 찾은 열은 그 기간 값으로, 못 찾은 열은 지난 값을 그 기간 자리로 옮기고 이번 기간은 비운다.
+ */
+export function chartLines(markdown: string, calc: CalcResult[], periods: string[]): ChangeLine[] {
+  const out: ChangeLine[] = []
+  const series = new Map<string, Map<string, CalcResult>>()
+  for (const c of calc) if (c.kind === 'value' || c.kind === 'margin') (series.get(c.item) ?? series.set(c.item, new Map()).get(c.item)!).set(c.period, c)
+  blocks(markdown).forEach((b, bi) => {
+    if (!isChartData(b)) return
+    const rows = b.split('\n').map(cells)
+    const body = rows.flatMap((r, ri) => (ri === 0 || /^:?-+:?$/.test(r[0] ?? '') ? [] : [{ r, ri, k: periodIndex(r[0]!, periods) }]))
+    // 기간을 모르거나 이번 기간이 이미 있으면 두고, 한 기간씩 민다
+    if (body.some((x) => x.k < 0) || body.some((x) => x.k === periods.length - 1)) return
+    const old = new Map(body.map((x) => [periods[x.k]!, x.r]))
+    rows[0]!.forEach((_, c) => {
+      if (c === 0) return
+      const num = (t = '') => (/^\(?[+\-−]?[\d,]+(\.\d+)?\)?$/.test(t.trim()) ? (parseNumber(t) ?? undefined) : undefined)
+      const places = Math.max(0, ...body.map(({ r }) => r[c]?.match(/\.(\d+)/)?.[1]?.length ?? 0))
+      const tol = 10 ** -places
+      const found = [...series.values()].filter((m) => {
+        const both = body.filter(({ r, k }) => num(r[c]) !== undefined && m.has(periods[k]!))
+        return both.length >= 2 && both.every(({ r, k }) => Math.abs(num(r[c])! - m.get(periods[k]!)!.value) <= tol + 1e-9)
+      })
+      const m = found.length === 1 ? found[0] : undefined
+      const shape = body.find(({ r }) => r[c]?.includes('.'))?.r[c] ?? body.at(-1)!.r[c] ?? ''
+      body.forEach(({ r, ri, k }) => {
+        const to = periods[k + 1]!
+        const v = m?.get(to)
+        const after = v ? format(v.value, shape, '', false, places) : (old.get(to)?.[c] ?? '')
+        // 값이 우연히 같아도 계산 값이면 줄을 남긴다(근거가 있어야 검수가 지난 값으로 보지 않는다)
+        if (after === (r[c] ?? '') && !v) return
+        // 근거: 계산 값. 차트 칸은 단위 글자(%)를 쓰지 않아 그 값을 인용으로 함께 둔다. 못 찾은 열은 지난 보고서의 그 기간 칸
+        const basis = v ? [v.id, ...(v.unit.startsWith('%') ? [`${v.item} ${to} ${after} (차트 칸, 단위 ${v.unit} 생략)`] : [])] : after ? [`지난 보고서 ${to} 칸 ${after}`] : []
+        out.push(line(`b${bi}:r${ri}:c${c}`, r[c] ?? '', after, basis))
+      })
+    })
+    body.forEach(({ r, ri, k }) => out.push(line(`b${bi}:r${ri}:c0`, r[0]!, relabel(r[0]!, periods[k + 1]!), [])))
+  })
+  return out
+}
+
 export function applyLines(markdown: string, lines: ChangeLine[]): string {
   const bs = blocks(markdown)
   const inserts = new Map<number, string[]>()
@@ -509,7 +560,7 @@ const cells = (row: string) =>
 /** 표 머리·기간 이름 읽기. "3분기" = "3Q" = {q: 3}, "3Q24" = "3Q 2024" = {q: 3, y: 24}, "2024" = "2024년" = {y: 24} */
 const HEAD_Q = /^([1-4])\s*(Q|분기)\s*'?(\d{4}|\d{2})?$/i
 const HEAD_Y = /^((?:19|20)\d{2})\s*년?$/
-function period(s: string): { q?: number; y?: number } | undefined {
+export function period(s: string): { q?: number; y?: number } | undefined {
   const t = s.trim()
   const q = HEAD_Q.exec(t)
   if (q) return { q: Number(q[1]), ...(q[3] ? { y: Number(q[3].slice(-2)) } : {}) }
@@ -556,7 +607,8 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** 지난 칸의 모양(소수 자리, +부호)과 표의 음수 표기(괄호)를 따라 쓴다. suffix는 %, %p 같은 단위 글자. ponytail: △ 표기는 아직 모른다 */
 function format(v: number, old: string, suffix: string, paren = false, places?: number, plus = true): string {
   const d = places ?? old.match(/\.(\d+)/)?.[1]?.length ?? 0
-  const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d })
+  // 천 단위 쉼표는 지난 칸을 따른다: 쉼표 없이 네 자리 이상이면(차트 데이터 "1054") 쓰지 않는다
+  const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: !/\d{4}/.test(old) })
   if (v < 0 && paren && !suffix) return `(${s})`
   const sign = v < 0 ? '-' : plus && /^[+\-−]/.test(old) && v > 0 ? '+' : ''
   return `${sign}${s}${suffix}`
