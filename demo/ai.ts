@@ -17,7 +17,8 @@ export async function aiStatus(): Promise<AiStatus | null> {
   }
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+const clock = (ms: number) => new Date(ms).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const usd = (n: number) => `$${n.toFixed(2)}`
 const providerName = { openai: 'OpenAI', claude: 'Claude' }
 
 /** 넣기 화면의 안내. 서버가 없으면(정적 파일만) null */
@@ -26,8 +27,8 @@ export async function aiNote(): Promise<string | null> {
   if (!s) return null
   if (!s.enabled) return 'AI 후보는 꺼져 있습니다. 코드 후보만 나옵니다.'
   const where = `넣은 자료 중 항목 이름, 계산 결과, 보고서·메모 문장이 데모 서버를 거쳐 ${providerName[s.provider ?? 'openai']}로 갑니다.`
-  if (s.remaining === 0) return `AI 실행 한도(시간당 ${s.perHour}번, 모든 방문자 합산)를 다 써서 ${s.resetsAt ? `${clock(s.resetsAt)}까지` : '잠시'} 코드 후보만 나옵니다.`
-  return `AI 후보: 이번 시간 남은 실행 ${s.remaining}번 (모든 방문자 합산, 시간당 ${s.perHour}번). ${where}`
+  if (s.remainingUsd <= 0) return `오늘 AI 예산(${usd(s.budgetUsd)}, 모든 방문자 합산)을 다 써서 ${s.resetsAt ? `${clock(s.resetsAt)}까지` : '내일까지'} 코드 후보만 나옵니다.`
+  return `AI 후보: 오늘 남은 예산 ${usd(s.remainingUsd)} / ${usd(s.budgetUsd)} (모든 방문자 합산, 한국 시간 자정에 다시 채움, 실행 한 번에 약 $0.4). ${where}`
 }
 
 export function remoteLlm() {

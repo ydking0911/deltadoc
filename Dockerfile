@@ -8,12 +8,17 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run demo:build && npm run demo:server:build
+# 하루 AI 사용액을 남길 폴더. 실행 단계에는 RUN이 없어(다른 아키텍처를 흉내 내지 않게) 여기서 만들어 옮긴다
+RUN mkdir /data
 
 FROM node:24-alpine
 WORKDIR /app
-ENV NODE_ENV=production PORT=8080 DEMO_PUBLIC_DIR=public
+ENV NODE_ENV=production PORT=8080 DEMO_PUBLIC_DIR=public DEMO_AI_STATE_FILE=/data/ai-budget.json
 COPY --from=build /app/demo/dist ./public
 COPY --from=build /app/server/dist ./
+# 배포할 때 같은 볼륨을 붙여 하루 사용액이 컨테이너를 바꿔도 남게 한다 (deploy/demo-up.sh)
+COPY --from=build --chown=node:node /data /data
+VOLUME /data
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=5s --timeout=3s --retries=3 CMD wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1
