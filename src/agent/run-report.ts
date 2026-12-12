@@ -13,7 +13,8 @@ import type {
   Selection,
 } from '../shared/choices'
 import { codePlan } from '../core/edit-plan.ts'
-import { mergeLines } from '../core/report-lines.ts'
+import { splitCardId } from '../core/find-patterns.ts'
+import { DATE, DATE_BASIS, mergeLines } from '../core/report-lines.ts'
 import { parseNumber } from '../core/parse-number.ts'
 
 export interface SourceOptions {
@@ -46,6 +47,10 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   tableLines(calc: Calc): ChangeLine[]
   /** 표·차트 칸의 이름("영업비용 · 인건비 · 3Q23"). 값이 없어 비울 칸을 물을 때 보인다 */
   cellName?(location: string, table: ChangeLine[]): string
+  /** 글 칸이 있는 쪽(절)에서 다루는 수치 파일 항목들. 그 항목 카드의 원인·전망 후보를 칸의 선택지로 준다 */
+  slotItems?(location: string): string[]
+  /** 사람이 빈 칸에 적은 값을 수치에 넣는다. 다시 계산할 Matched와, 항목·기간을 몰라 넣지 못한 칸 */
+  addValues?(matched: Matched, values: { location: string; value: number }[], table: ChangeLine[]): { matched: Matched; left: string[] }
   /** 6. 카드 하나의 선택으로 수정 줄을 만든다. attempt는 1부터, 재시도면 다듬기를 끄는 등에 쓴다 */
   compose(selection: Selection, requestIds: string[], attempt: number): Promise<ChangeLine[]>
   /** 7. 검수. 문제 목록, 없으면 빈 배열 */
@@ -110,7 +115,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
     const matched = await deps.match(loaded)
 
     enter('calc')
-    const calc = deps.calculate(matched)
+    let calc = deps.calculate(matched)
     for (const row of loaded.rows) cursor('calc', { panel: 'table', target: row })
 
     enter('candidates')
@@ -213,13 +218,45 @@ export async function runReport<L extends { rows: string[] }, M, C>(
     }
 
     enter('changes')
-    const table = deps.tableLines(calc)
-    // 수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 적은 값은 그 글이 근거다
-    for (const [k, l] of table.entries()) {
-      if (!/:r\d+:c\d+$/.test(l.location) || l.after !== '' || l.before === '') continue
-      const label = deps.cellName?.(l.location, table) ?? l.location
-      const { answer } = await ask({ kind: 'fill', location: l.location, label, before: l.before })
-      if ('write' in answer) table[k] = { ...l, after: answer.write.trim(), basis: [`사람이 적은 값 ${answer.write.trim()}`] }
+    // 글 칸의 후보: 그 쪽 항목 카드의 원인·전망 후보 중 이번 분기 메모에서 나온 것. 지난 보고서 문장은 지난 분기 설명이라 그 칸에 다시 쓰지 않는다
+    const slotOptions = (items: string[]): Option[] => {
+      const all = cards.filter((c) => items.includes(splitCardId(c.id).item)).flatMap((c) => [...(sources[c.id]?.cause ?? []), ...(sources[c.id]?.outlook ?? [])])
+      return all.filter((o, k) => o.sources?.some((s) => s.file !== 'lastReport') && all.findIndex((x) => x.label === o.label) === k)
+    }
+    let table = deps.tableLines(calc)
+    // 수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 적은 값은 수치에 넣고 다시 계산한다(같은 행의 증감률 칸도 채워진다).
+    // 항목·기간을 모르는 칸은 그 칸에만 쓰고, 적은 글이 근거다
+    const written: { location: string; value: number; text: string; basis?: string[] }[] = []
+    const offered = new Set<string>() // 한 번 쓴 후보는 다음 칸에 다시 주지 않는다
+    // 채우지 못한 글 칸(그 칸이 말하던 항목을 못 찾음)과 날짜도 묻는다. 적은 글은 그 칸에 그대로 들어간다
+    for (const l of table) {
+      const date = l.basis[0] === DATE_BASIS
+      if (!date && (l.after !== '' || l.before === '' || l.location.includes('+'))) continue
+      const label = date ? '발표일 (이번 보고서 날짜)' : (deps.cellName?.(l.location, table) ?? l.location)
+      const options = isCell(l.location) || date ? [] : slotOptions(deps.slotItems?.(l.location) ?? []).filter((o) => !offered.has(o.label))
+      const { answer } = await ask({ kind: 'fill', location: l.location, label, before: l.before, ...(options.length ? { options } : {}) })
+      const o = options.find((x) => x.id === pickOf(answer))
+      if (o) {
+        offered.add(o.label)
+        written.push({ location: l.location, value: NaN, text: o.label, basis: (o.sources ?? []).map((s) => s.text) })
+      }
+      if ('write' in answer) written.push({ location: l.location, value: parseNumber(answer.write) ?? NaN, text: answer.write.trim() })
+    }
+    if (written.length) {
+      const added = deps.addValues?.(matched, written.filter((w) => isCell(w.location)), table)
+      if (added && added.left.length < written.length) {
+        calc = deps.calculate(added.matched)
+        table = deps.tableLines(calc)
+      }
+      const left = new Set([...(added?.left ?? written.map((w) => w.location)), ...written.filter((w) => !isCell(w.location)).map((w) => w.location)])
+      for (const w of written.filter((x) => left.has(x.location))) {
+        const k = table.findIndex((l) => l.location === w.location)
+        const date = table[k]?.basis[0] === DATE_BASIS
+        // 글 칸의 글머리표는 지킨다 ("▪ (YoY) …" 칸에 고른 후보는 "▪ …")
+        const mark = isCell(w.location) || date ? undefined : /^\s*[-*▪•·]\s+/.exec(table[k]?.before ?? '')?.[0]
+        const text = mark && !/^\s*[-*▪•·]/.test(w.text) ? mark + w.text : w.text
+        if (k >= 0) table[k] = { ...table[k]!, after: date ? table[k]!.before.replace(DATE, text) : text, basis: w.basis ?? [`사람이 적은 값 ${w.text}`] }
+      }
     }
     // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다
     let lines = mergeLines([...table, ...approved])
@@ -227,7 +264,8 @@ export async function runReport<L extends { rows: string[] }, M, C>(
 
     enter('review')
     for (let attempt = 1; ; attempt++) {
-      for (const line of lines) cursor('review', { panel: 'report', target: line.location })
+      // 줄마다 보내지 않는다. 보고서 패널에는 줄 단위 커서 자리가 없어 화면만 줄 수(수백)만큼 다시 그린다
+      cursor('review', { panel: 'report' })
       const problems = [...unchosen(lines, table, allowed), ...deps.review(lines)]
       if (problems.length === 0) break
       emit({ type: 'review-failed', step, attempt, problems })
@@ -264,7 +302,8 @@ function pickOf(answer: ChoiceAnswer): string | undefined {
 }
 
 function isValid(request: ChoiceRequest, answer: ChoiceAnswer): boolean {
-  if (request.kind === 'fill') return 'skip' in answer || ('write' in answer && parseNumber(answer.write) !== null)
+  if (request.kind === 'fill' && request.options?.some((o) => o.id === pickOf(answer))) return true
+  if (request.kind === 'fill') return 'skip' in answer || ('write' in answer && (isCell(request.location) ? parseNumber(answer.write) !== null : answer.write.trim() !== ''))
   if (request.kind === 'apply') {
     const pick = pickOf(answer)
     if (request.problems.length) return pick === 'no' // 검수에 걸린 줄은 반영할 수 없다
@@ -303,3 +342,5 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
     )
   })
 }
+
+const isCell = (location: string) => /:r\d+:c\d+$/.test(location)
