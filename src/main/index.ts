@@ -3,12 +3,14 @@ import { app, BrowserWindow, nativeTheme } from 'electron'
 import path from 'node:path'
 import { registerReportIpc } from './report-ipc'
 
-// 개발 중에는 저장소 루트의 .env 에서 ANTHROPIC_API_KEY 를 읽는다 (CONVENTIONS 7절). 키는 메인 프로세스에만 둔다.
-// 지금은 LLM 어댑터가 저장해 둔 응답을 재생하므로 .env 가 없어도 돈다.
-try {
-  process.loadEnvFile(path.join(app.getAppPath(), '.env'))
-} catch {
-  // .env 가 없으면 그냥 넘어간다
+// 개발 중에는 저장소 루트의 .env.local, .env 에서 OPENAI_API_KEY 나 ANTHROPIC_API_KEY 를 읽는다 (CONVENTIONS 7절).
+// 키는 메인 프로세스에만 둔다. 키가 없으면 LLM 없이 코드만으로 돈다 (report-ipc.ts).
+for (const file of ['.env.local', '.env']) {
+  try {
+    process.loadEnvFile(path.join(app.getAppPath(), file))
+  } catch {
+    // 파일이 없으면 그냥 넘어간다
+  }
 }
 
 nativeTheme.themeSource = 'dark'
