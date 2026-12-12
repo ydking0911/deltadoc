@@ -232,6 +232,7 @@ npm run dev
   - 빌드된 프로그램: 사용자가 설정 화면에 입력한 값. Electron `safeStorage` 로 암호화해 사용자 PC에만 저장한다.
 - 키는 메인 프로세스에서만 읽는다. 화면으로 넘기지 않고, 설치 파일에 넣지 않는다.
 - 웹 데모: 키는 데모 서버만 읽는다. 서버의 `~/deltadoc-demo.env` 에 두고 `docker run --env-file` 로 넘긴다. 브라우저 묶음, 이미지, GitHub Secrets에 넣지 않는다.
+- Cloudflare Tunnel 토큰도 서버의 `~/cloudflared.env` 에만 둔다.
 - 시크릿을 코드, 로그, 이슈, PR 본문, 커밋 메시지, fixture에 쓰지 않는다.
 - **테스트는 키 없이 통과해야 한다.** LLM이 필요한 테스트는 `fixtures/` 에 저장해 둔 응답을 재생한다.
 - 시크릿이 커밋이나 로그에 들어간 것을 발견하면 지우는 것으로 끝내지 않고 그 키를 폐기하고 새로 발급한다.
