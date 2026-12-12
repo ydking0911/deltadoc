@@ -229,8 +229,9 @@ const known = (calc: CalcResult[], pair: ItemPair, at: string | undefined) =>
 /** bi번째 블록이 한 줄 수치면 그 항목. 이름은 증감률 앞에서 찾고, 없으면 바로 위 제목에서 찾는다 */
 function figureItem(bs: string[], bi: number, pairs: ItemPair[]): ItemPair | undefined {
   const b = bs[bi]!
-  if (b.startsWith('#') || isTable(b) || b.startsWith('- ')) return undefined
-  const first = b.search(FIGURE)
+  if (b.startsWith('#') || isTable(b) || BULLET.test(b)) return undefined
+  // 증감률 줄("2Q24 +9% YoY")이나 증감률 없이 따로 있는 비중 줄("2분기 매출 비중 : 플랫폼 48%, 콘텐츠 52%")
+  const first = b.search(FIGURE) >= 0 ? b.search(FIGURE) : /비중[^%]*\d%/.test(b) ? b.indexOf('비중') : -1
   if (first < 0) return undefined
   const named = (text: string) => {
     const hits = pairs.filter((p) => text.includes(p.report)).sort((x, y) => y.report.length - x.report.length)
@@ -261,7 +262,9 @@ function rateToken(calc: CalcResult[], pair: ItemPair, old: string, from: string
 }
 
 /** 글머리표(- …)·각주(1) …)만 있는 블록. 줄마다 위치 b{n}:l{k} 를 쓴다 */
-export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => /^(- |\d+\) )/.test(l))
+/** 글머리표·각주 줄의 머리: "- ", DOCX의 "▪ ", "• ", 각주 "1) " */
+export const BULLET = /^([-▪•·○■◦]|\d+\))\s+/
+export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => BULLET.test(l))
 const MONEY = '조원|십억원|억원|백만원|천원|원'
 
 /**
@@ -323,7 +326,7 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   const plain = (t: string) =>
     !/[가-힣A-Za-z]/.test(
       t
-        .replace(/^(- |\d+\) )/, '')
+        .replace(BULLET, '')
         .replace(new RegExp(NAME, 'g'), '')
         .replace(new RegExp(`[+\\-−]?\\d[\\d,]*(?:\\.\\d+)?\\s*(%pt|%p|%|${MONEY})?`, 'g'), '')
         .replace(/YoY|QoQ|흑자\s?전환|적자\s?(전환|지속)/g, ''),
