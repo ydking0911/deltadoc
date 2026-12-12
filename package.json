@@ -29,6 +29,7 @@
     "@anthropic-ai/sdk": "1.19.0",
     "echarts": "6.1.0",
     "exceljs": "4.4.0",
+    "jszip": "3.10.2",
     "kordoc": "4.25.56",
     "openai": "7.72.0",
     "react": "19.3.1",

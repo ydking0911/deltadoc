@@ -440,7 +440,8 @@ export function chartLines(markdown: string, calc: CalcResult[], periods: string
       body.forEach(({ r, ri, k }) => {
         const to = periods[k + 1]!
         const v = m?.get(to)
-        const after = v ? format(v.value, shape, '', false, places) : (old.get(to)?.[c] ?? '')
+        // 차트 값은 쉼표 없이 쓴다(차트 캐시 모양)
+        const after = v ? format(v.value, shape, '', false, places).replace(/,/g, '') : (old.get(to)?.[c] ?? '')
         // 값이 우연히 같아도 계산 값이면 줄을 남긴다(근거가 있어야 검수가 지난 값으로 보지 않는다)
         if (after === (r[c] ?? '') && !v) return
         // 근거: 계산 값. 차트 칸은 단위 글자(%)를 쓰지 않아 그 값을 인용으로 함께 둔다. 못 찾은 열은 지난 보고서의 그 기간 칸
