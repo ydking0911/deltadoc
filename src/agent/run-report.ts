@@ -60,13 +60,14 @@ type NewRequest = ChoiceRequest extends infer R ? (R extends ChoiceRequest ? Omi
 export const MAX_REVIEW = 3
 export const MAX_VERIFY = 2
 
+// node 로 바로 돌리는 스크립트(check-pipeline)가 읽을 수 있게 매개변수 속성을 쓰지 않는다
 export class AgentStop extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly detail?: string,
-  ) {
+  readonly code: string
+  readonly detail?: string
+  constructor(code: string, message: string, detail?: string) {
     super(message)
+    this.code = code
+    this.detail = detail
   }
 }
 
