@@ -8,6 +8,8 @@ import breakdowns from '../../config/breakdowns.json'
 import thresholds from '../../config/pattern-thresholds.json'
 import { csvCells } from '../adapters/csv/parse-csv'
 import { patchHwpxBytes, readHwpx } from '../adapters/kordoc/hwpx'
+import { claudeLlm } from '../adapters/llm/claude'
+import { openaiLlm } from '../adapters/llm/openai'
 import { exampleMemo, replaySources } from '../adapters/llm/replay-sources'
 import { loadCells } from '../adapters/xlsx/read-cells'
 import { startRun } from '../agent/start-run'
@@ -77,6 +79,14 @@ const samples: Record<SampleId, { numbers: string; report: string; memo: string 
 
 const toFile = (r: Report): ReportFile => ({ name: r.name, text: r.markdown })
 
+/** 키가 있는 쪽 LLM. 없으면 원인·전망만 저장해 둔 예시 응답을 재생한다 (한빛 예시 메모일 때) */
+function llmFor(memo: string) {
+  const llm = process.env.OPENAI_API_KEY ? openaiLlm() : process.env.ANTHROPIC_API_KEY ? claudeLlm() : undefined
+  if (!llm) return { proposeSources: replaySources(memo) }
+  const { uses, ...places } = llm
+  return { ...places, uses }
+}
+
 export function registerReportIpc(): void {
   ipcMain.handle(CH.loadNumbers, async (_e, file: string) => (session.numbers = await loadNumbers(file)))
 
@@ -97,17 +107,23 @@ export function registerReportIpc(): void {
     const send = (m: RunMessage) => {
       if (!e.sender.isDestroyed()) e.sender.send(CH.message, runId, m)
     }
+    const llm = llmFor(memo)
     const handle = startRun(
       {
         read: async () => ({ numbers: numbers.read.input, report: report.markdown, memo }),
         patch: async (markdown) => (session.output = await writeCopy(report, markdown)),
         reread: async (file) => (await loadReport(file)).markdown,
-        proposeSources: replaySources(memo),
+        views: !report.hwpx, // HWPX에는 그래프·표 블록을 넣지 못한다
+        ...llm,
         aliases: aliasesJson.groups,
         thresholds,
       },
       {
-        event: (event) => send({ kind: 'event', event }),
+        event: (event) => {
+          // 키 값은 남기지 않는다. 곳마다 토큰과 시간만 남긴다
+          if (event.type === 'done' && 'uses' in llm) console.log('[deltadoc] LLM', llm.uses)
+          send({ kind: 'event', event })
+        },
         calc: (calc, table) => send({ kind: 'calc', calc, table }),
         saved: (out) => send({ kind: 'saved', out }),
         dropped: (cardId, dropped) => send({ kind: 'dropped', cardId, dropped }),
