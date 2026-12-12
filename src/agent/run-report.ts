@@ -37,6 +37,8 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   plan?(cards: Card[], calc: Calc): Promise<EditPlan>
   /** 고른 데이터로 그릴 수 있는 그래프·표. 마지막은 문장만(chart·table 없음) */
   views(cards: Card[], calc: Calc): Option[]
+  /** 고른 그래프·표를 넣는 줄. at은 같은 이야기의 문장 줄 위치(없으면 그 항목 문단 뒤). 문장만이면 null */
+  viewLine(view: Option, card: Card, requestIds: string[], at?: string): ChangeLine | null
   /** 6절 2번의 A·B 표현 */
   wordings(card: Card, calc: Calc): Option[]
   /** 코드가 사용자 선택 없이 넣는 줄: 표·한 줄 수치의 숫자 갱신, 지난 분기 설명 줄(글머리표·각주) 지우기 */
@@ -127,7 +129,13 @@ export async function runReport<L extends { rows: string[] }, M, C>(
 
     enter('choose')
     const approved: ChangeLine[] = []
-    const chosen: { selection: Selection; ids: string[] }[] = []
+    // selection이 없으면 문장 없이 그래프·표만 넣은 이야기다
+    const chosen: { selection: Selection | null; ids: string[]; card: Card; view: Option }[] = []
+    const storyLines = async (c: (typeof chosen)[number], attempt: number) => {
+      const lines = c.selection ? await deps.compose(c.selection, c.ids, attempt) : []
+      const v = deps.viewLine(c.view, c.card, c.ids, lines[0]?.location)
+      return v ? [...lines, v] : lines
+    }
     // 이야기마다 쓸 데이터 → 그래프·표 → 문장 → 반영 순서로 묻는다. 계획이 없으면 같은 항목끼리 카드 순서대로
     for (const story of plan.stories) {
       const storyCards = story.cardIds.map((id) => byId.get(id)!)
@@ -139,9 +147,13 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       for (;;) {
         const ids = [data.id]
         const views = deps.views(picked, calc)
-        const shown = await ask({ kind: 'view', cardIds: picked.map((c) => c.id), options: views })
-        ids.push(shown.id)
-        const view = views.find((o) => o.id === pickOf(shown.answer))!
+        // 넣을 수 있는 것이 문장뿐이면(HWPX) 묻지 않는다
+        let view = views[0]!
+        if (views.length > 1) {
+          const shown = await ask({ kind: 'view', cardIds: picked.map((c) => c.id), options: views })
+          ids.push(shown.id)
+          view = views.find((o) => o.id === pickOf(shown.answer))!
+        }
         const question = async (kind: Question, cardId: string, options: Option[]): Promise<Picked | null> => {
           const { id, answer } = await ask({ kind, cardId, options })
           ids.push(id)
@@ -159,10 +171,10 @@ export async function runReport<L extends { rows: string[] }, M, C>(
         const joined: Option[] = parts.length > 1 ? [{ id: parts.map((o) => o.id).join('+'), label: parts.map((o) => o.label).join(' '), basis: parts.flatMap((o) => o.basis ?? []) }] : []
         const wording = await question('wording', picked[0]!.id, [...joined, ...wordings.flat()])
         if (!wording && !view.chart && !view.table) break // 문장도 그래프·표도 없으면 다루지 않는다
-        let lines: ChangeLine[] = []
         let selection: Selection | null = null
+        let card = picked[0]!
         if (wording) {
-          const card = ('option' in wording && picked.find((c) => wording.option.id.startsWith(`${c.id}/`))) || picked[0]!
+          card = ('option' in wording && picked.find((c) => wording.option.id.startsWith(`${c.id}/`))) || card
           selection = {
             card,
             view,
@@ -171,18 +183,19 @@ export async function runReport<L extends { rows: string[] }, M, C>(
             cause: await question('cause', card.id, sources[card.id]?.cause ?? []),
             outlook: await question('outlook', card.id, sources[card.id]?.outlook ?? []),
           }
-          lines = await deps.compose(selection, ids, 1)
         }
+        const story = { selection, ids, card, view }
+        const lines = await storyLines(story, 1)
         for (const line of lines) cursor('edit', { panel: 'report', target: line.location })
         // 반영 전에 이 이야기가 고치는 곳만 검수해 보여준다. 직접 쓴 문장의 틀린 숫자는 다시 만들어도 같으므로 사용자가 고쳐야 한다
         for (const line of lines) cursor('review', { panel: 'report', target: line.location })
         const here = new Set(lines.map((l) => l.location))
         const problems = deps.review(mergeLines([...deps.tableLines(calc), ...approved, ...lines])).filter((p) => here.has(p.slice(0, p.indexOf(':'))))
-        const apply = await ask({ kind: 'apply', cardId: (selection?.card ?? picked[0]!).id, lines, problems, view })
+        const apply = await ask({ kind: 'apply', cardId: card.id, lines, problems, view })
         if (pickOf(apply.answer) === 'yes') {
           ids.push(apply.id)
           approved.push(...lines)
-          if (selection) chosen.push({ selection, ids })
+          chosen.push(story)
           break
         }
       }
@@ -201,7 +214,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       if (problems.length === 0) break
       emit({ type: 'review-failed', step, attempt, problems })
       if (attempt >= MAX_REVIEW) throw new AgentStop('REVIEW_FAILED', '검수를 통과하지 못했습니다', problems.join('\n'))
-      const recomposed = await Promise.all(chosen.map((c) => deps.compose(c.selection, c.ids, attempt + 1)))
+      const recomposed = await Promise.all(chosen.map((c) => storyLines(c, attempt + 1)))
       lines = mergeLines([...table, ...recomposed.flat()])
     }
 

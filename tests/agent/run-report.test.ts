@@ -41,6 +41,7 @@ function fakeDeps(over: Partial<Deps<{ rows: string[] }, null, null>> = {}, answ
       { id: 'bar', label: '막대 비교', chart },
       { id: 'text', label: '문장만' },
     ],
+    viewLine: (v, c, ids, at) => (v.chart ? { location: `${at ?? `p-${c.id}`}+view`, before: '', after: v.id, basis: [], choiceIds: ids } : null),
     tableLines: () => [tableLine],
     compose: async (s, ids) => [
       { location: `p-${s.card.id}`, before: '', after: s.card.title, basis: s.card.evidence, choiceIds: ids },
@@ -134,7 +135,20 @@ describe('runReport', () => {
     }
     await run(fakeDeps({}, answer))
     expect(seen.map((r) => r.kind)).toEqual(['data', 'view', 'wording', 'apply', 'data'])
-    expect(seen[3]).toMatchObject({ kind: 'apply', lines: [], view: { id: 'bar' } })
+    expect(seen[3]).toMatchObject({ kind: 'apply', lines: [{ location: 'p-op+view', after: 'bar' }], view: { id: 'bar' } })
+  })
+
+  it('문장과 그래프를 고르면 그래프 줄이 문장 바로 뒤에 붙어 저장까지 간다', async () => {
+    let patched: ChangeLine[] = []
+    const answer: Answerer = (r) => (r.kind === 'view' ? { requestId: r.id, pick: 'bar' } : defaultAnswer(r))
+    await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }, answer))
+    expect(patched.map((l) => l.location)).toEqual(['table', 'p-op', 'p-op+view'])
+  })
+
+  it('넣을 수 있는 것이 문장뿐이면 보여주기를 묻지 않는다', async () => {
+    const { events } = await run(fakeDeps({ views: () => [{ id: 'text', label: '문장만' }] }))
+    expect(events.some((e) => e.type === 'wait' && e.request.kind === 'view')).toBe(false)
+    expect(events.at(-1)?.type).toBe('done')
   })
 
   it('데이터를 여러 개 고르면 표현 후보를 모두 보여주고, 고른 표현의 카드로 문장을 만든다', async () => {

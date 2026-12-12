@@ -56,3 +56,21 @@ export function viewOptions(cards: Card[], input: InterpretInput): Option[] {
   out.push({ id: 'text', label: '그래프·표 없이 문장만' })
   return out
 }
+
+/** 보여주기 줄의 위치 꼬리표. 숫자는 코드가 원본 셀에서 바로 옮긴 것이라 문장 검수(근거 대조)를 거치지 않는다 */
+export const VIEW_TAG = '#보여주기'
+
+/**
+ * 고른 그래프·표를 마크다운 블록으로. 표는 마크다운 표, 그래프는 값만 담은 ```chart 블록(화면이 그리고, DOCX는 차트로 바꾼다).
+ * 문장만이면 null
+ */
+export function viewMarkdown(view: Option): string | null {
+  if (view.table) {
+    const [head, ...rows] = view.table
+    return [head!, head!.map(() => '---'), ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')
+  }
+  if (!view.chart) return null
+  const { kind, title, series } = view.chart
+  const plain = series.map((s) => ({ ...s, points: s.points.map(({ label, value }) => ({ label, value, sources: [] })) }))
+  return `\`\`\`chart\n${JSON.stringify({ kind, title, series: plain })}\n\`\`\``
+}

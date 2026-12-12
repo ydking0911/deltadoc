@@ -5,6 +5,7 @@ import { bridge } from '@bridge'
 import type { CalcResult } from '../core/calculate'
 import type { CellSheet as Sheet } from '../core/read-numbers'
 import { mergeLines } from '../core/report-lines'
+import { VIEW_TAG } from '../core/view-options'
 import { ChartView } from './charts/ChartView'
 import { DARK } from './charts/to-echarts'
 import { ReportDoc } from './ReportDoc'
@@ -336,8 +337,8 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
               <div className="opt-meta">보여주기: {r.view.label}</div>
               <ViewPreview option={r.view} onFocus={onFocus} />
             </div>
-            {r.lines.length === 0 && <p className="q-hint">문장은 넣지 않습니다.</p>}
-            {r.lines.map((l) => (
+            {r.lines.every((l) => l.location.endsWith(VIEW_TAG)) && <p className="q-hint">문장은 넣지 않습니다.</p>}
+            {r.lines.filter((l) => !l.location.endsWith(VIEW_TAG)).map((l) => (
               <div key={l.location} className="diff">
                 <div className="diff-before">{l.before || '(새 문단)'}</div>
                 <div className="diff-after">{l.after}</div>

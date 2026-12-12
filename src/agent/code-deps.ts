@@ -8,10 +8,11 @@ import { checkSources, numberParagraphs, type SourceCandidate } from '../core/fi
 import { findPatterns, numberNames, type Thresholds } from '../core/find-patterns.ts'
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, verifyPairs, type ItemPair } from '../core/match-items.ts'
+import { splitCardId } from '../core/find-patterns.ts'
 import { applyLines, blocks, bulletLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
-import { viewOptions } from '../core/view-options.ts'
+import { VIEW_TAG, viewMarkdown, viewOptions } from '../core/view-options.ts'
 import { wordings } from '../core/wordings.ts'
 import type { Card, EditPlan } from '../shared/choices'
 import type { SourceRef } from '../shared/sources'
@@ -42,6 +43,8 @@ export interface CodeDepsInput {
   patch(markdown: string): Promise<string>
   /** 9단계: 결과 파일을 다시 읽은 마크다운 */
   reread(output: string): Promise<string>
+  /** 그래프·표를 보고서에 넣을 수 있는지. HWPX는 kordoc이 넣지 못하므로 문장만 고른다 */
+  views?: boolean
 }
 
 export interface Loaded {
@@ -135,7 +138,15 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
     }),
-    views: (cards, c) => viewOptions(cards, c.input),
+    views: (cards, c) => (i.views === false ? viewOptions([], c.input) : viewOptions(cards, c.input)),
+    // 고른 그래프·표는 그 항목 문장 바로 뒤(문장이 없으면 그 항목 문단 뒤)에 새 블록으로 넣는다
+    viewLine(view, card, ids, at) {
+      const after = viewMarkdown(view)
+      if (!after) return null
+      const base = at ?? paragraphLine(report, { card, wording: { written: '' }, interpretation: null, cause: null, outlook: null }, [], calc!.pairs).location
+      const item = splitCardId(card.id).item
+      return { location: `${/^b\d+/.exec(base)![0]}+${nameOf(item) ?? item}${VIEW_TAG}`, before: '', after, basis: [], choiceIds: ids }
+    },
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
     // 표 숫자·한 줄 수치·숫자만 있는 글머리표는 숫자만 바꾸고, 지난 분기 설명 줄은 지운다. 사용자 선택 없이 들어간다
     tableLines: (c) => {
@@ -155,7 +166,10 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       }
       return [{ ...l, after: polished }]
     },
-    review: (lines) => [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)],
+    review: (all) => {
+      const lines = all.filter((l) => !l.location.endsWith(VIEW_TAG))
+      return [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)]
+    },
     patch: (lines) => i.patch(applyLines(report, lines)),
     // 다시 읽은 결과가 기대한 결과(지난 보고서 + 수정 목록)와 블록·표 칸까지 같은지 본다. 고르지 않은 곳이 바뀌어도 잡는다
     verify: async (output, lines) => compareReports(applyLines(report, lines), await i.reread(output)),
