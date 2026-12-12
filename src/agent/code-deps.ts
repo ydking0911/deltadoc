@@ -10,7 +10,7 @@ import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, verifyPairs, type ItemPair } from '../core/match-items.ts'
 import { splitCardId } from '../core/find-patterns.ts'
 import { reportStyle, type ReportStyle } from '../core/report-style.ts'
-import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, proseLines, staleValues, tableLines } from '../core/report-lines.ts'
+import { applyLines, blocks, bulletLines, isTable, renamePeriod, dateLines, DATE_BASIS, periodIndex, periodsOf, chartLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, proseLines, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { VIEW_TAG, viewMarkdown, viewOptions } from '../core/view-options.ts'
@@ -82,6 +82,76 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     const bs = blocks(report)
     return [bs[bi], bs[bi + 1]].find((b) => b !== undefined && isLineBlock(b)) ?? ''
   }
+  // 지난 설명을 비운 글 칸. 이야기 문장과 이번 분기 사실 문장이 들어갈 자리다
+  let slots: ChangeLine[] = []
+  let slotsFor: Calc | undefined
+  const taken = new Map<string, string>() // 카드 ID → 차지한 칸
+  // 절: 가장 큰 제목 두 단계로 나눈다 (쪽 제목). 그 아래 작은 제목("### 광고")은 절을 나누지 않는다
+  const sectionOf = (n: number) => {
+    const bs = blocks(report)
+    const levels = [...new Set(bs.flatMap((b) => /^(#+)\s/.exec(b)?.[1]!.length ?? []))].sort().slice(0, 2)
+    return bs.slice(0, n + 1).findLastIndex((b) => levels.includes(/^(#+)\s/.exec(b)?.[1]!.length ?? 0))
+  }
+  const mentions = (l: ChangeLine, item: string) => (nameOf(item) ?? item) !== '' && l.before.includes(nameOf(item) ?? item)
+  /**
+   * 새 문단(b{n}+항목)으로 들어갈 이야기 문장을 비운 칸에 넣는다. 절은 그 항목이 처음 나오는 블록(글·표·차트)의 절, 없으면 새 문단 자리의 절이다.
+   * 그 절에서 그 항목을 말하던 칸, 그 절의 칸 순서. 없으면 새 문단 그대로 둔다 (양식 검사가 잡는다)
+   */
+  const toSlot = (l: ChangeLine, cardId: string): ChangeLine => {
+    const m = /^b(\d+)\+/.exec(l.location)
+    if (!m) return l
+    const item = splitCardId(cardId).item
+    const used = new Set([...taken].filter(([id]) => id !== cardId).map(([, at]) => at))
+    if (calc && slotsFor !== calc) codeTableLines(calc)
+    const free = slots.filter((s) => !used.has(s.location))
+    // 그 항목이 나오는 절(제목·글·표·차트) 차례로, 빈 칸이 남은 첫 절. 다 찼으면 칸이 있는 첫 절의 칸에 이어 쓴다 (새 블록을 만들지 않는다)
+    const secOf = (s: ChangeLine) => sectionOf(Number(/^b(\d+)/.exec(s.location)![1]))
+    // 그 항목이 나오는 절, 그다음 그 항목을 부분으로 가진 합계 항목(당기순이익 = 지배 + 비지배)이 나오는 절
+    const totals = (calc?.input.breakdowns ?? []).filter((b) => b.parts.some((p) => p.item === item)).map((b) => b.total)
+    const secs = [...new Set([item, ...totals].flatMap((x) => blocks(report).flatMap((b, k) => (b.includes(nameOf(x) ?? x) ? [sectionOf(k)] : []))))]
+    // ponytail: 마지막으로 이름 끝 세 글자("…순이익")가 쪽 제목에 있는 절. 합계 관계가 수치 파일에 없을 때의 어림이다
+    const tail = (nameOf(item) ?? item).replace(/\s|\([^)]*\)/g, '').slice(-3)
+    blocks(report).forEach((b, k) => tail.length === 3 && b.startsWith('#') && b.replace(/\s/g, '').includes(tail) && secs.push(sectionOf(k)))
+    if (!secs.length) secs.push(sectionOf(Number(m[1])))
+    const pick = (xs: ChangeLine[]) => secs.map((sec) => xs.find((s) => secOf(s) === sec && mentions(s, item)) ?? xs.find((s) => secOf(s) === sec)).find(Boolean)
+    const slot = pick(free) ?? pick(slots)
+    if (!slot) return l
+    taken.set(cardId, slot.location)
+    return { ...l, location: slot.location, before: slot.before }
+  }
+  /** 비운 칸을 그 칸이 말하던 항목의 사실 문장으로 채운다. 항목을 못 찾은 칸은 비워 두고 사람에게 묻는다 (run-report) */
+  const fillSlots = (lines: ChangeLine[], c: Calc): ChangeLine[] => {
+    const names = [...c.pairs].sort((a, b) => b.report.length - a.report.length)
+    const cards = findPatterns({ ...c.input, mentioned: c.mentioned, fresh: c.fresh }, i.thresholds)
+    const used = new Set<string>(taken.keys()) // 이야기로 이미 쓴 카드의 문장은 다시 쓰지 않는다
+    return lines.map((l) => {
+      if (!isSlot(l)) return l
+      const p = names.find((x) => l.before.includes(x.report))
+      for (const card of cards.filter((x) => p && splitCardId(x.id).item === p.numbers && !used.has(x.id))) {
+        const w = wordings(card, c.calc, c.input.period, p!.report, styleOf(c.report))[0]
+        if (!w) continue
+        used.add(card.id)
+        // 칸의 글머리표를 지킨다 ("- 영업이익은 …" 칸에는 "- 영업이익률은 …")
+        const mark = /^\s*[-*▪•·]\s+/.exec(l.before)?.[0]
+        return { ...l, after: mark && !/^\s*[-*▪•·]/.test(w.label) ? mark + w.label : w.label, basis: w.basis ?? [] }
+      }
+      return l
+    })
+  }
+  const codeTableLines = (c: Calc): ChangeLine[] => {
+    const bullets = bulletLines(c.report, c.calc, c.pairs, c.periods)
+    const lines = [...tableLines(c.report, c.calc, c.pairs, c.periods), ...chartLines(c.report, c.calc, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods), ...bullets.auto, ...bullets.cleared, ...proseLines(c.report, c.calc, c.pairs, c.periods), ...dateLines(c.report)]
+    // 손대지 않은 블록의 지난 기간 이름("2024년 2분기")은 이번 기간으로 바꾼다. 기간 이름은 양식의 일부다
+    const [from, to] = c.periods.slice(-2)
+    const touched = new Set(lines.map((l) => l.location.replace(/:.*$/, '')))
+    if (from && to) blocks(c.report).forEach((b, k) => {
+      const after = touched.has(`b${k}`) || isTable(b) ? b : renamePeriod(b, from, to)
+      if (after !== b) lines.push({ location: `b${k}`, before: b, after, basis: [], choiceIds: [] })
+    })
+    slots = lines.filter((l) => isSlot(l))
+    slotsFor = c
+    return fillSlots(lines, c)
+  }
   return {
     async read() {
       const { numbers, report: md, memo: m = '' } = await i.read()
@@ -105,7 +175,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       return { input, report: md, pairs, mentioned: mentionedItems(md, pairs), fresh }
     },
     calculate(m) {
-      calc = { ...m, calc: calculate(m.input), periods: m.input.items[0]?.periods.map((p) => p.label) ?? [] }
+      calc = { ...m, calc: calculate(m.input), periods: periodsOf(m.input.items) }
       return calc
     },
     findPatterns: (c) => findPatterns({ ...c.input, mentioned: c.mentioned, fresh: c.fresh }, i.thresholds),
@@ -146,7 +216,9 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
     }),
-    views: (cards, c) => (i.views === false ? viewOptions([], c.input) : viewOptions(cards, c.input, styleOf(c.report))),
+    // ④는 ②의 양식에 채운다. 그래프·표 블록을 새로 넣으면 쪽이 넘치므로 문장만 고른다. ②에 있는 차트는 chartLines가 그 자리에서 이번 기간으로 바꾼다.
+    // ponytail: 같은 자리 차트의 모양(막대→꺾은선)을 바꾸는 선택은 아직 없다. DOCX 차트 XML의 모양을 바꿀 수 있게 되면 그 자리 차트 하나만 선택지로 준다
+    views: (_cards, c) => viewOptions([], c.input),
     // 고른 그래프·표는 그 항목 문장 바로 뒤(문장이 없으면 그 항목 문단 뒤)에 새 블록으로 넣는다
     viewLine(view, card, ids, at) {
       const after = viewMarkdown(view)
@@ -157,21 +229,41 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     },
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1)), styleOf(c.report)),
     // 표 숫자·한 줄 수치·숫자만 있는 글머리표·지난 서술 문장은 숫자만 바꾸고, 바꿀 수 없는 지난 설명은 지운다. 사용자 선택 없이 들어간다
-    tableLines: (c) => {
-      const bullets = bulletLines(c.report, c.calc, c.pairs, c.periods)
-      return [...tableLines(c.report, c.calc, c.pairs, c.periods), ...chartLines(c.report, c.calc, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods), ...bullets.auto, ...bullets.cleared, ...proseLines(c.report, c.calc, c.pairs, c.periods)]
-    },
+    // 비워야 하는 지난 설명 칸(slots)은 비워 두지 않고, 그 칸이 말하던 항목의 이번 분기 사실 문장(코드 문장, 숫자는 검수한다)으로 채운다
+    tableLines: (c) => codeTableLines(c),
     // 칸 이름: 바로 위 제목 · 행 이름 · 열 이름. 민 머리·기간은 이번 줄의 새 이름을 쓴다
-    cellName: (location, table) => {
-      const [, n, r, c] = /^b(\d+):r(\d+):c(\d+)$/.exec(location)!.map(Number)
+    slotItems(location) {
       const bs = blocks(report)
-      const rows = bs[n!]!.split('\n').map((row) => row.split('|').slice(1, -1).map((x) => x.trim()))
-      const now = (rr: number, cc: number) => table.find((l) => l.location === `b${n}:r${rr}:c${cc}`)?.after ?? rows[rr]?.[cc] ?? ''
-      const heading = bs.slice(0, n).findLast((x) => x.startsWith('#'))?.replace(/^#+\s*/, '')
-      return [heading, now(r!, 0), now(0, c!)].filter(Boolean).join(' · ')
+      const sec = sectionOf(Number(/^b(\d+)/.exec(location)?.[1] ?? 0))
+      const end = bs.findIndex((_, k) => k > sec && sectionOf(k) !== sec)
+      const text = bs.slice(sec, end < 0 ? bs.length : end).join('\n')
+      return (calc?.pairs ?? []).filter((p) => text.includes(p.report)).map((p) => p.numbers)
+    },
+    cellName: (location, table) => {
+      if (!/:r\d+:c\d+$/.test(location)) return [blocks(report)[sectionOf(Number(/^b(\d+)/.exec(location)?.[1] ?? 0))]?.replace(/^#+\s*/, ''), '글 칸'].filter(Boolean).join(' · ')
+      const { heading, row, col } = cellOf(report, location, table)
+      return [heading, row, col].filter(Boolean).join(' · ')
+    },
+    addValues(m, values, table) {
+      // 칸의 행 이름이 맞춘 항목이고 열 머리가 수치 파일 기간이면 그 항목의 그 기간 값으로 넣는다. 다시 계산하면 증감률 칸도 채워진다
+      const items = m.input.items.map((s) => ({ ...s, periods: [...s.periods] }))
+      const labels = periodsOf(items)
+      const left: string[] = []
+      for (const { location, value } of values) {
+        const { row, col } = cellOf(m.report, location, table)
+        const s = items.find((x) => x.item === m.pairs.find((p) => p.report === row)?.numbers)
+        const label = labels[periodIndex(col, labels)]
+        if (!s || !label || s.periods.some((p) => p.label === label)) {
+          left.push(location)
+          continue
+        }
+        s.periods.push({ label, value, sources: [{ file: 'lastReport', at: location, text: String(value) }] })
+        s.periods.sort((a, b) => labels.indexOf(a.label) - labels.indexOf(b.label))
+      }
+      return { matched: { ...m, input: { ...m.input, items } }, left }
     },
     async compose(selection, ids, attempt) {
-      const l = paragraphLine(report, selection, ids, calc!.pairs)
+      const l = toSlot(paragraphLine(report, selection, ids, calc!.pairs), selection.card.id)
       const chosen = [selection.wording, selection.interpretation, selection.cause, selection.outlook].flatMap((p) => (p ? ['option' in p ? p.option.label : p.written] : []))
       // 다시 만들 때(검수에 걸린 뒤)는 다듬지 않는다. 한 문장이면 이을 것이 없다
       if (!i.polish || attempt > 1 || chosen.length < 2) return [l]
@@ -194,3 +286,15 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
   }
 }
 
+
+/** 표 칸의 제목·행 이름·열 머리. 이번에 바꾸는 칸이면 바꾼 글을 본다 */
+function cellOf(report: string, location: string, table: ChangeLine[]): { heading?: string; row: string; col: string } {
+  const [, n, r, c] = /^b(\d+):r(\d+):c(\d+)$/.exec(location)!.map(Number)
+  const bs = blocks(report)
+  const rows = bs[n!]!.split('\n').map((row) => row.split('|').slice(1, -1).map((x) => x.trim()))
+  const now = (rr: number, cc: number) => table.find((l) => l.location === `b${n}:r${rr}:c${cc}`)?.after ?? rows[rr]?.[cc] ?? ''
+  return { heading: bs.slice(0, n).findLast((x) => x.startsWith('#'))?.replace(/^#+\s*/, ''), row: now(r!, 0), col: now(0, c!) }
+}
+
+/** 지난 설명을 비운 글 칸 (표 칸이 아니고, 지난 글이 있고, 이번 글이 빈 줄) */
+const isSlot = (l: ChangeLine) => l.basis[0] !== DATE_BASIS && !/:r\d+:c\d+$/.test(l.location) && !/\+/.test(l.location) && l.before !== '' && l.after === ''

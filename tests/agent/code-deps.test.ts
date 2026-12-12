@@ -53,13 +53,13 @@ describe('codeDeps (LLM 없이)', () => {
     expect(events.filter((e) => e.type === 'card')).toHaveLength(21) // 정답 19개 + 지난 보고서에 문장이 있는 영업수익 + 지난 보고서에 없는 기타수익
   })
 
-  it('추이 그래프를 고르면 문단 바로 뒤에 chart 블록으로 들어가고 검수·확인을 통과한다', async () => {
+  it('양식에 없는 그래프·표는 넣지 않는다: 보여주기를 묻지 않고 블록 수가 그대로다', async () => {
+    const asked: string[] = []
     const pick = answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })
-    const { output, saved } = await run({}, q3, {}, (r) => (r.kind === 'view' && r.cardIds[0] === 'qoq:영업이익' ? { requestId: r.id, pick: 'trend:영업이익' } : pick(r)))
+    const { output, saved } = await run({}, q3, {}, (r) => (asked.push(r.kind), pick(r)))
     expect(output).toBe('out.hwpx')
-    const bs = blocks(saved)
-    const at = bs.findIndex((b) => b.startsWith('영업이익은 전분기 대비 38.2%'))
-    expect(bs[at + 1]).toMatch(/^```chart\n\{"kind":"line","title":"영업이익"/)
+    expect(asked).not.toContain('view')
+    expect(blocks(saved)).toHaveLength(blocks(q3).length)
   })
 
   it('이익률 카드도 고르면 영업이익 문단에 이어 쓴다', async () => {
@@ -158,7 +158,7 @@ describe('codeDeps LLM 자리 (가짜 LLM)', () => {
     const dropped: string[] = []
     const { saved } = await run({}, q3, { proposeInterpretations, onDropped: (_, d) => dropped.push(...d.map((x) => x.reason)) }, pickAi(seen))
     const q = seen.find((r) => r.kind === 'interpretation' && r.cardId === 'qoq:영업이익')
-    expect(q && 'options' in q && q.options.filter((o) => o.ai).map((o) => o.label)).toEqual(['영업이익은 38.2% 줄었습니다.'])
+    expect(q && 'options' in q && q.options!.filter((o) => o.ai).map((o) => o.label)).toEqual(['영업이익은 38.2% 줄었습니다.'])
     expect(dropped).toEqual([expect.stringContaining('방향'), expect.stringContaining('40%')])
     expect(saved).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 영업이익은 38.2% 줄었습니다.')
   })
@@ -171,6 +171,26 @@ describe('codeDeps LLM 자리 (가짜 LLM)', () => {
     const bad = await run({}, q3, { proposeInterpretations, polish: async () => `${polished} 인건비는 15% 늘었습니다.`, onDropped: (_, d) => dropped.push(...d.map((x) => x.reason)) }, pickAi([]))
     expect(bad.saved).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 영업이익은 38.2% 줄었습니다.')
     expect(dropped).toContain('고른 문장에 없는 숫자 "15%"')
+  })
+
+  it('수치 파일에 없는 기간의 칸은 묻고, 적은 값은 수치에 넣어 다시 계산한다 (첫 항목에 빈 기간이 있어도)', async () => {
+    const gap = { ...input, items: input.items.map((s, i) => (i === 0 ? { ...s, periods: s.periods.filter((p) => p.label !== '2Q') } : s)) }
+    const report = '# 실적\n\n| 항목 | 1분기 | 2분기 | 3분기 |\n| --- | --- | --- | --- |\n| 영업수익 | 510,000 | 542,300 | 520,100 |\n| 영업이익 | 40,000 | 38,400 | 37,700 |\n'
+    const fills: string[] = []
+    let lines: { location: string; after: string; basis: string[] }[] = []
+    let saved = ''
+    const deps = codeDeps({
+      read: async () => ({ numbers: gap, report, memo: '' }),
+      aliases,
+      thresholds,
+      ask: async (r) => (r.kind === 'fill' ? (fills.push(r.label), { requestId: r.id, write: '542,300' }) : answers({})(r)),
+      patch: async (md, l) => ((saved = md), (lines = l), 'out.hwpx'),
+      reread: async () => saved,
+    })
+    expect(await runReport(deps, () => {})).toBe('out.hwpx')
+    expect(fills).toEqual(['실적 · 영업수익 · 2분기'])
+    expect(saved).toContain('| 영업수익 | 542,300 | 520,100 | 529,500 |')
+    expect(lines.find((l) => l.location === 'b1:r2:c1')?.basis).toEqual(['value:영업수익:2Q'])
   })
 
   it('항목 짝 후보는 두 이름이 원문에 있고 짝이 비어 있을 때만 받는다', async () => {
@@ -191,3 +211,38 @@ describe('codeDeps LLM 자리 (가짜 LLM)', () => {
   })
 
 })
+
+describe('④는 ②의 양식에 채운다', () => {
+  const report = q3
+    .replace('## 1. 손익 요약', '2024. 10. 30 | 한빛 IR\n\n본 자료는 2024년 3분기 기준입니다.\n\n## 1. 손익 요약')
+    .replace('영업이익은 37,700백만원으로 전분기와 비슷한 수준입니다.', '영업이익은 37,700백만원으로 전분기와 비슷한 수준입니다.\n\n- 영업이익은 비용 절감 효과로 개선되었습니다.')
+
+  it('지난 설명 칸은 그 항목의 이번 사실 문장으로, 발표일은 물어서, 기간 이름은 이번 기간으로 바꾸고 블록 수를 지킨다', async () => {
+    const fills: string[] = []
+    const { saved } = await run({}, report, {}, (r) => {
+      if (r.kind === 'fill') return (fills.push(r.label), { requestId: r.id, write: '2025. 1. 30' })
+      return answers({})(r)
+    })
+    const bs = blocks(saved)
+    expect(fills).toEqual(['발표일 (이번 보고서 날짜)'])
+    expect(bs).toHaveLength(blocks(report).length)
+    expect(bs).toContain('2025. 1. 30 | 한빛 IR')
+    expect(bs).toContain('본 자료는 2024년 4분기 기준입니다.')
+    // 판단이 담긴 지난 설명 두 칸("비슷한 수준", "개선")은 비우지 않고 영업이익의 이번 사실 문장으로 채운다. 글머리표는 지킨다
+    expect(bs).toContain('영업이익률은 7.2%에서 4.4%로 2.8%p 하락했습니다.')
+    expect(bs).toContain('- 영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다.')
+  })
+
+  it('채우지 못한 글 칸은 그 쪽 항목의 이번 분기 메모 후보를 선택지로 묻고, 고르면 출처와 함께 그 칸에 들어간다', async () => {
+    const md = q3.replace('영업이익은 37,700백만원으로 전분기와 비슷한 수준입니다.', '영업이익은 37,700백만원으로 전분기와 비슷한 수준입니다.\n\n- 계절적 비수기 효과')
+    const offered: string[] = []
+    const { saved } = await run({}, md, { proposeSources: async () => sources.candidates }, (r) => {
+      if (r.kind === 'fill' && r.options?.length) return (offered.push(`${r.label} | ${r.options.map((o) => o.label).join(' / ')}`), { requestId: r.id, pick: r.options[0]!.id })
+      return answers({})(r)
+    })
+    expect(offered).toEqual(['2. 주요 내용 · 글 칸 | 신규 사업 준비로 외주 개발비가 늘었습니다. / 신작 출시는 내년 상반기로 미뤄졌습니다.'])
+    expect(blocks(saved)).toContain('- 신규 사업 준비로 외주 개발비가 늘었습니다.')
+    expect(blocks(saved)).toHaveLength(blocks(md).length)
+  })
+})
+

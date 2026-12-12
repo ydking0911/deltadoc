@@ -6,6 +6,7 @@ import { chooseChart } from './choose-chart.ts'
 import { splitCardId } from './find-patterns.ts'
 import type { InterpretInput } from './interpret.ts'
 import type { ReportStyle } from './report-style.ts'
+import { periodsOf } from './report-lines.ts'
 import { num } from './units.ts'
 
 /** 표·추이에 보이는 최근 기간 수 */
@@ -52,7 +53,7 @@ export function viewOptions(cards: Card[], input: InterpretInput, style?: Report
     }
   }
   if (items.length) {
-    const labels = items[0]!.periods.slice(-VIEW_PERIODS).map((p) => p.label)
+    const labels = periodsOf(items).slice(-VIEW_PERIODS)
     const rows = items.map((s) => [`${s.item} (${s.unit})`, ...labels.map((l) => {
       const v = s.periods.find((p) => p.label === l)?.value
       return v === undefined ? '' : num(v)
