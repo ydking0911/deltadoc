@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="resources/logo.svg" alt="" width="96">
+</p>
+
 <h1 align="center">deltadoc</h1>
 
 <p align="center">

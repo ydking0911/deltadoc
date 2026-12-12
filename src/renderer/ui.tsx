@@ -11,6 +11,15 @@ export const AGENTS: Record<AgentName | 'me', { color: string; name: string }> =
   me: { color: '#ececee', name: '나' },
 }
 
+/** 로고 (resources/logo.svg 와 같은 모양). 색은 글자색이 아니라 로고 파랑으로 고정한다 */
+export function Logo({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="logo" viewBox="0 0 2000 1969" width={size} height={size} aria-hidden="true">
+      <path fill="#378ADD" fillRule="evenodd" d="M0 1969L277 1488V739.3A739.8 739.8 0 0 1 988.2 0H1385V594H1862L1446 0L2000 594V1969Z M131 1906.5L769.5 800.4L1408 1906.5Z M485.8 1783.5L769.5 1292.2L1053.2 1783.5Z" />
+    </svg>
+  )
+}
+
 /** CSS 변수 --c 로 색을 넘긴다 */
 export const tint = (color: string) => ({ '--c': color }) as CSSProperties
 
@@ -21,7 +30,10 @@ export function Shell({ phase, right, children }: { phase: number; right?: React
   return (
     <div className="app">
       <header className="titlebar">
-        <span className="brand">deltadoc</span>
+        <span className="brand">
+          <Logo />
+          deltadoc
+        </span>
         <ol className="phases">
           {PHASES.map((name, i) => (
             <li key={name} className="phase" data-state={i === phase ? 'on' : i < phase ? 'done' : 'todo'} aria-current={i === phase ? 'step' : undefined}>

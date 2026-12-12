@@ -102,7 +102,7 @@ ol, ul, dl, dd { list-style: none; margin: 0; padding: 0; }
   padding: 0 calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 24px) 0 calc(env(titlebar-area-x, 0px) + 24px);
   border-bottom: 1px solid var(--line); user-select: none; -webkit-app-region: drag;
 }
-.brand { font: 600 13px var(--mono); letter-spacing: 0.02em; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font: 600 13px var(--mono); letter-spacing: 0.02em; }
 .phases { display: flex; gap: 12px; color: var(--tx-3); }
 .phase + .phase::before { content: '/'; margin-right: 12px; color: var(--line-2); }
 .phase[data-state='on'] { color: var(--tx-1); }
