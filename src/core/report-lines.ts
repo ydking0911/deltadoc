@@ -2,6 +2,7 @@
 // 위치: b{n} 은 빈 줄로 나눈 n번째 블록(제목·문단), b{n}:r{행}:c{열} 은 표 칸, b{n}:l{k} 는 글머리표 블록의 k번째 줄(빈 글이면 지움),
 // b{n}+ 는 n번째 블록 뒤에 새 문단.
 // 8단계는 applyLines 로 고친 마크다운을 형식 어댑터(HWPX는 kordoc patch)에 넘긴다.
+import { parseNumber } from './parse-number.ts'
 import type { ChangeLine } from '../shared/changes'
 import type { Picked, Selection } from '../shared/choices'
 import type { CalcResult } from './calculate.ts'
@@ -82,7 +83,11 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const spansX = [...spans, ...(addYear ? [undefined, undefined, years] : [])]
     const placesX = [...places, undefined, undefined, places[yoyCol]]
     const plusX = [...plus, true, true, plus[yoyCol] ?? true]
-    const template = (r: string[], c: number) => (c < n ? (r[c] ?? '') : c < n + 2 ? (r[shifted.at(-1)!] ?? '') : (r[yoyCol] ?? ''))
+    // 새 값의 모양(소수 자리, 부호, 단위 글자)은 그 자리의 지난 칸을 따른다. 지난 칸이 "-"처럼 숫자가 없으면 같은 행의 다른 기간 칸을 따른다
+    const template = (r: string[], c: number) => {
+      const t = c < n ? (r[c] ?? '') : c < n + 2 ? (r[shifted.at(-1)!] ?? '') : (r[yoyCol] ?? '')
+      return /\d/.test(t) ? t : (shifted.map((k) => r[k] ?? '').find((x) => /\d/.test(x)) ?? t)
+    }
 
     head.forEach((h, c) => {
       if (!next[c]) return
@@ -119,6 +124,8 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
         const suffix = v && v.unit.startsWith('%') ? (old.match(/%\w*$/)?.[0] ?? v.unit) : ''
         const d = v && v.kind === 'rate' && placesX[c] !== undefined ? (placesX[c] === 0 && Math.abs(v.value) < 1 ? 1 : placesX[c]) : undefined
         if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, old, suffix, paren, d, plusX[c]), [v.id]))
+        // 민 열의 그 기간 값이 수치 파일에 없다(빈 칸). 지난 기간 값을 남기지 않고 비운다
+        else if (nextX[c] !== undefined && cell !== '') out.push(line(`b${bi}:r${ri}:c${c}`, cell, '', []))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
           const flip = b0 && b1 && Math.sign(b0.value) * Math.sign(b1.value) < 0
@@ -150,7 +157,7 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
 }
 
 /** 한 줄 수치의 증감률 자리: "+11% YoY", "-0.9%pt QoQ", "흑자전환 YoY" */
-const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:전환|지속))(\s*)(YoY|QoQ)/g
+export const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:전환|지속))(\s*)(YoY|QoQ)/g
 
 /**
  * 한 줄 수치 갱신 줄. 표처럼 사용자 선택 없이 들어간다 (숫자만 바뀌고 틀은 지난 보고서 그대로).
@@ -222,8 +229,9 @@ const known = (calc: CalcResult[], pair: ItemPair, at: string | undefined) =>
 /** bi번째 블록이 한 줄 수치면 그 항목. 이름은 증감률 앞에서 찾고, 없으면 바로 위 제목에서 찾는다 */
 function figureItem(bs: string[], bi: number, pairs: ItemPair[]): ItemPair | undefined {
   const b = bs[bi]!
-  if (b.startsWith('#') || isTable(b) || b.startsWith('- ')) return undefined
-  const first = b.search(FIGURE)
+  if (b.startsWith('#') || isTable(b) || BULLET.test(b)) return undefined
+  // 증감률 줄("2Q24 +9% YoY")이나 증감률 없이 따로 있는 비중 줄("2분기 매출 비중 : 플랫폼 48%, 콘텐츠 52%")
+  const first = b.search(FIGURE) >= 0 ? b.search(FIGURE) : /비중[^%]*\d%/.test(b) ? b.indexOf('비중') : -1
   if (first < 0) return undefined
   const named = (text: string) => {
     const hits = pairs.filter((p) => text.includes(p.report)).sort((x, y) => y.report.length - x.report.length)
@@ -254,7 +262,9 @@ function rateToken(calc: CalcResult[], pair: ItemPair, old: string, from: string
 }
 
 /** 글머리표(- …)·각주(1) …)만 있는 블록. 줄마다 위치 b{n}:l{k} 를 쓴다 */
-export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => /^(- |\d+\) )/.test(l))
+/** 글머리표·각주 줄의 머리: "- ", DOCX의 "▪ ", "• ", 각주 "1) " */
+export const BULLET = /^([-▪•·○■◦]|\d+\))\s+/
+export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => BULLET.test(l))
 const MONEY = '조원|십억원|억원|백만원|천원|원'
 
 /**
@@ -316,7 +326,7 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   const plain = (t: string) =>
     !/[가-힣A-Za-z]/.test(
       t
-        .replace(/^(- |\d+\) )/, '')
+        .replace(BULLET, '')
         .replace(new RegExp(NAME, 'g'), '')
         .replace(new RegExp(`[+\\-−]?\\d[\\d,]*(?:\\.\\d+)?\\s*(%pt|%p|%|${MONEY})?`, 'g'), '')
         .replace(/YoY|QoQ|흑자\s?전환|적자\s?(전환|지속)/g, ''),
@@ -335,6 +345,62 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
     })
   })
   return { auto, cleared }
+}
+
+/** 방향 말: 부호가 바뀌면 반대 말로 */
+const OPPOSITE: Record<string, string> = { 증가: '감소', 감소: '증가', 상승: '하락', 하락: '상승', 개선: '악화', 악화: '개선' }
+const UP = new Set(['증가', '상승', '개선'])
+/** 숫자로 확인하지 못하는 판단 말. ponytail: 낱말 목록이라 빠진 말이 있을 수 있다. 놓치는 말이 나오면 더한다 */
+const JUDGE = /비슷|유사|소폭|대폭|크게|큰\s?폭|급[증감등락]|유지|개선|악화|증가|감소|상승|하락|확대|축소|늘|줄|호조|부진|최대|최고|최저|사상|전환|지속/
+
+/**
+ * 고르지 않은 이야기의 지난 서술 문단. 사용자 선택 없이 들어간다.
+ * 문장마다 그 문장 주어(맨 앞 항목 이름)의 증감률("전분기 대비 4.1% 감소한")과 금액("520,100백만원")을 이번 값으로 바꾸고,
+ * 방향 말(증가·감소)을 부호에 맞춘다. 그래도 지난 값이 남는 문장은 지운다(이번 분기에 맞지 않는 지난 설명이다).
+ * 그 문단에 고른 이야기가 있으면 mergeLines에서 고른 줄이 이긴다
+ */
+export function proseLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
+  const [prev, latest] = [periods.at(-2), periods.at(-1)]
+  if (!prev || !latest || !pairs.length) return []
+  const yoy = yoyOf(periods)
+  const old = lastValues(calc, prev)
+  const value = (id: string) => calc.find((c) => c.id === id)
+  const NAME = new RegExp(pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|'))
+  const out: ChangeLine[] = []
+  const bs = blocks(markdown)
+  bs.forEach((b, bi) => {
+    if (b.startsWith('#') || b.startsWith('```') || b.startsWith('**') || isTable(b) || isLineBlock(b) || figureItem(bs, bi, pairs)) return
+    if (!staleTokens(b, old, periods).length) return
+    const basis: string[] = []
+    const kept = b.split(/(?<=[.。])\s+/).flatMap((s) => {
+      if (!staleTokens(s, old, periods).length) return [s]
+      const p = pairs.find((x) => x.report === NAME.exec(s)?.[0])
+      if (!p) return []
+      const used: string[] = []
+      let rest = s
+      let after = s.replace(/(전분기|전기|전년\s?동기|전년)(\s*대비\s*)(\d[\d,]*(?:\.\d+)?)%(\s*)(증가|감소|상승|하락|개선|악화)/g, (m, base: string, mid: string, num: string, sp: string, word: string) => {
+        const v = value(`rate:${p.numbers}:${/전년/.test(base) ? yoy : prev}→${latest}`)
+        if (!v) return m
+        used.push(v.id)
+        rest = rest.replace(m, '')
+        return `${base}${mid}${format(Math.abs(v.value), num, '%')}${sp}${UP.has(word) === v.value >= 0 ? word : OPPOSITE[word]}`
+      })
+      after = after.replace(new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)(\\s*)(${MONEY})`, 'g'), (m, num: string, sp: string, unit: string) => {
+        const v = value(`value:${p.numbers}:${latest}`)
+        if (!v || v.value < 0) return m
+        used.push(v.id)
+        rest = rest.replace(m, '')
+        return `${format(v.value, num, '')}${sp}${unit}`
+      })
+      // 바꾼 자리 밖에 판단 말이 남으면 숫자만 바꾼 문장이 틀린다("23,300백만원으로 전분기와 비슷한 수준"). 지운다
+      if (staleTokens(rest, old, periods).length || JUDGE.test(rest)) return []
+      basis.push(...used)
+      return [after]
+    })
+    const after = kept.join(' ')
+    if (after !== b) out.push(line(`b${bi}`, b, after, [...new Set(basis)]))
+  })
+  return out
 }
 
 /** 지난 보고서에서 항목 이름으로 시작하는 문단의 항목(수치 파일 이름). findPatterns 의 mentioned 로 넘긴다 */
@@ -382,6 +448,11 @@ export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
   const by = new Map<string, ChangeLine>()
   for (const l of lines) {
     const prev = by.get(l.location)
+    // 사용자가 고른 줄은 같은 자리의 자동 줄(proseLines 같은 숫자만 바꾼 지난 문단)을 덮는다
+    if (prev && !prev.choiceIds.length && l.choiceIds.length) {
+      by.set(l.location, l)
+      continue
+    }
     by.set(
       l.location,
       prev
@@ -393,6 +464,57 @@ export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
 }
 
 /** 수정 줄을 마크다운에 반영한다. 지난 글이 위치의 글과 다르면 멈춘다 (엉뚱한 자리를 고치지 않게) */
+/** 차트 데이터 표: 행이 기간, 열이 항목인 표(kordoc이 DOCX 차트를 읽은 모양 "| 항목 | 콘텐츠 | 플랫폼 | 합계 |" + "| 2Q23 | 1054 | ..."). 첫 열이 모두 기간이다 */
+export function isChartData(b: string): boolean {
+  if (!isTable(b)) return false
+  const rows = b.split('\n').map(cells).filter((r) => !/^:?-+:?$/.test(r[0] ?? ''))
+  return rows.length > 2 && rows.slice(1).every((r) => period(r[0] ?? '') !== undefined) && rows[0]!.slice(1).every((h) => period(h) === undefined)
+}
+/**
+ * 차트 데이터 갱신 줄. 사용자 선택 없이 들어간다.
+ * 차트 열은 이름이 아니라 값으로 수치 파일 항목을 찾는다: 겹치는 기간의 지난 값이 모두 같은(반올림 차이까지) 항목이 하나뿐이면 그 항목이다.
+ * 차트 이름은 줄여 쓰고("플랫폼"), 같은 이름이 다른 뜻이고("종속회사" 영업이익 / 인원), 합계 열이 보인 항목의 합이 아닐 때가 있어서다.
+ * 행(기간)을 한 기간 밀고, 찾은 열은 그 기간 값으로, 못 찾은 열은 지난 값을 그 기간 자리로 옮기고 이번 기간은 비운다.
+ */
+export function chartLines(markdown: string, calc: CalcResult[], periods: string[]): ChangeLine[] {
+  const out: ChangeLine[] = []
+  const series = new Map<string, Map<string, CalcResult>>()
+  for (const c of calc) if (c.kind === 'value' || c.kind === 'margin') (series.get(c.item) ?? series.set(c.item, new Map()).get(c.item)!).set(c.period, c)
+  blocks(markdown).forEach((b, bi) => {
+    if (!isChartData(b)) return
+    const rows = b.split('\n').map(cells)
+    const body = rows.flatMap((r, ri) => (ri === 0 || /^:?-+:?$/.test(r[0] ?? '') ? [] : [{ r, ri, k: periodIndex(r[0]!, periods) }]))
+    // 기간을 모르거나 이번 기간이 이미 있으면 두고, 한 기간씩 민다
+    if (body.some((x) => x.k < 0) || body.some((x) => x.k === periods.length - 1)) return
+    const old = new Map(body.map((x) => [periods[x.k]!, x.r]))
+    rows[0]!.forEach((_, c) => {
+      if (c === 0) return
+      const num = (t = '') => (/^\(?[+\-−]?[\d,]+(\.\d+)?\)?$/.test(t.trim()) ? (parseNumber(t) ?? undefined) : undefined)
+      const places = Math.max(0, ...body.map(({ r }) => r[c]?.match(/\.(\d+)/)?.[1]?.length ?? 0))
+      const tol = 10 ** -places
+      const found = [...series.values()].filter((m) => {
+        const both = body.filter(({ r, k }) => num(r[c]) !== undefined && m.has(periods[k]!))
+        return both.length >= 2 && both.every(({ r, k }) => Math.abs(num(r[c])! - m.get(periods[k]!)!.value) <= tol + 1e-9)
+      })
+      const m = found.length === 1 ? found[0] : undefined
+      const shape = body.find(({ r }) => r[c]?.includes('.'))?.r[c] ?? body.at(-1)!.r[c] ?? ''
+      body.forEach(({ r, ri, k }) => {
+        const to = periods[k + 1]!
+        const v = m?.get(to)
+        // 차트 값은 쉼표 없이 쓴다(차트 캐시 모양)
+        const after = v ? format(v.value, shape, '', false, places).replace(/,/g, '') : (old.get(to)?.[c] ?? '')
+        // 값이 우연히 같아도 계산 값이면 줄을 남긴다(근거가 있어야 검수가 지난 값으로 보지 않는다)
+        if (after === (r[c] ?? '') && !v) return
+        // 근거: 계산 값. 차트 칸은 단위 글자(%)를 쓰지 않아 그 값을 인용으로 함께 둔다. 못 찾은 열은 지난 보고서의 그 기간 칸
+        const basis = v ? [v.id, ...(v.unit.startsWith('%') ? [`${v.item} ${to} ${after} (차트 칸, 단위 ${v.unit} 생략)`] : [])] : after ? [`지난 보고서 ${to} 칸 ${after}`] : []
+        out.push(line(`b${bi}:r${ri}:c${c}`, r[c] ?? '', after, basis))
+      })
+    })
+    body.forEach(({ r, ri, k }) => out.push(line(`b${bi}:r${ri}:c0`, r[0]!, relabel(r[0]!, periods[k + 1]!), [])))
+  })
+  return out
+}
+
 export function applyLines(markdown: string, lines: ChangeLine[]): string {
   const bs = blocks(markdown)
   const inserts = new Map<number, string[]>()
@@ -429,12 +551,24 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
  * 9단계 결과 확인: 저장한 파일을 다시 읽은 것(got)이 기대한 결과(expected = applyLines)와 블록·표 칸까지 같은지 본다.
  * 고친 곳이 다른 칸에 들어가거나, 고르지 않은 곳이 바뀌어도 잡는다. 띄어쓰기 수와 표 구분 줄 모양(|---| 와 | --- |)은 보지 않는다
  */
+/**
+ * 그래프 블록을 형식과 상관없는 모양으로: md의 \`\`\`chart 는 DOCX에서 차트 머리("**차트 (세로 막대형)**") + 데이터 표가 된다.
+ * 둘 다 "**차트**" + 표(행이 기간, 열이 계열)로 맞춘다
+ */
+function asChart(b: string): string[] {
+  if (/^\*\*차트 \(.*\)\*\*$/.test(b)) return ['**차트**']
+  if (!b.startsWith('```chart')) return [b]
+  const spec = JSON.parse(b.replace(/^```chart\n/, '').replace(/\n```$/, '')) as { series: { name: string; points: { label: string; value: number }[] }[] }
+  const rows = (spec.series[0]?.points ?? []).map((p, k) => [p.label, ...spec.series.map((x) => String(x.points[k]?.value ?? ''))])
+  return ['**차트**', [['항목', ...spec.series.map((x) => x.name)], ['---', ...spec.series.map(() => '---')], ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')]
+}
+
 export function compareReports(expected: string, got: string): string[] {
   const norm = (b: string) =>
     b.startsWith('|')
       ? b.split('\n').filter((r) => !/^\|[\s:|-]+\|$/.test(r.trim())).map((r) => cells(r).map(squash))
       : squash(b)
-  const [e, g] = [blocks(expected), blocks(got)]
+  const [e, g] = [blocks(expected).flatMap(asChart), blocks(got).flatMap(asChart)]
   const problems: string[] = []
   for (let i = 0; i < Math.max(e.length, g.length); i++) {
     const [a, b] = [e[i], g[i]]
@@ -503,7 +637,7 @@ const cells = (row: string) =>
 /** 표 머리·기간 이름 읽기. "3분기" = "3Q" = {q: 3}, "3Q24" = "3Q 2024" = {q: 3, y: 24}, "2024" = "2024년" = {y: 24} */
 const HEAD_Q = /^([1-4])\s*(Q|분기)\s*'?(\d{4}|\d{2})?$/i
 const HEAD_Y = /^((?:19|20)\d{2})\s*년?$/
-function period(s: string): { q?: number; y?: number } | undefined {
+export function period(s: string): { q?: number; y?: number } | undefined {
   const t = s.trim()
   const q = HEAD_Q.exec(t)
   if (q) return { q: Number(q[1]), ...(q[3] ? { y: Number(q[3].slice(-2)) } : {}) }
@@ -550,7 +684,8 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** 지난 칸의 모양(소수 자리, +부호)과 표의 음수 표기(괄호)를 따라 쓴다. suffix는 %, %p 같은 단위 글자. ponytail: △ 표기는 아직 모른다 */
 function format(v: number, old: string, suffix: string, paren = false, places?: number, plus = true): string {
   const d = places ?? old.match(/\.(\d+)/)?.[1]?.length ?? 0
-  const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d })
+  // 천 단위 쉼표는 지난 칸을 따른다: 쉼표 없이 네 자리 이상이면(차트 데이터 "1054") 쓰지 않는다
+  const s = Math.abs(v).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: !/\d{4}/.test(old) })
   if (v < 0 && paren && !suffix) return `(${s})`
   const sign = v < 0 ? '-' : plus && /^[+\-−]/.test(old) && v > 0 ? '+' : ''
   return `${sign}${s}${suffix}`

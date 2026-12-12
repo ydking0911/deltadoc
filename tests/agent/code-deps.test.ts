@@ -14,11 +14,16 @@ const fixture = (name: string) => readFileSync(path.resolve(import.meta.dirname,
 const q3 = `${fixture('q3-report.source.md').replace(/^\|(---\|)+$/m, (s) => s.replaceAll('---', ' --- '))}\n끝.\n`
 const { input } = await hanbit()
 
-/** include할 카드 ID와 표현(A/B). 나머지는 빼고, 해석·원인·전망은 비운다 */
+/** 쓸 카드 ID와 표현(A/B). 나머지는 빼고, 문장만, 해석·원인·전망은 비운다 */
 const answers = (pick: Record<string, 'A' | 'B'>) => (r: ChoiceRequest): ChoiceAnswer => {
-  if (r.kind === 'include') return { requestId: r.id, pick: r.card.id in pick ? 'yes' : 'no' }
+  if (r.kind === 'data') return { requestId: r.id, picks: r.cards.map((c) => c.id).filter((id) => id in pick) }
+  if (r.kind === 'view') return { requestId: r.id, pick: 'text' }
   if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
-  if (r.kind === 'wording') return { requestId: r.id, pick: `${r.cardId}/${pick[r.cardId]}` }
+  // 고른 카드들의 표현이 모두 맞는 후보 중 가장 많이 합친 것
+  if (r.kind === 'wording') {
+    const fits = r.options.filter((o) => o.id.split('+').every((part) => pick[part.slice(0, part.lastIndexOf('/'))] === part.slice(part.lastIndexOf('/') + 1)))
+    return { requestId: r.id, pick: fits.sort((a, b) => b.id.split('+').length - a.id.split('+').length)[0]!.id }
+  }
   return { requestId: r.id, skip: true }
 }
 
@@ -48,18 +53,25 @@ describe('codeDeps (LLM 없이)', () => {
     expect(events.filter((e) => e.type === 'card')).toHaveLength(20) // 정답 19개 + 지난 보고서에 문장이 있는 영업수익
   })
 
+  it('추이 그래프를 고르면 문단 바로 뒤에 chart 블록으로 들어가고 검수·확인을 통과한다', async () => {
+    const pick = answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })
+    const { output, saved } = await run({}, q3, {}, (r) => (r.kind === 'view' && r.cardIds[0] === 'qoq:영업이익' ? { requestId: r.id, pick: 'trend:영업이익' } : pick(r)))
+    expect(output).toBe('out.hwpx')
+    const bs = blocks(saved)
+    const at = bs.findIndex((b) => b.startsWith('영업이익은 전분기 대비 38.2%'))
+    expect(bs[at + 1]).toMatch(/^```chart\n\{"kind":"line","title":"영업이익"/)
+  })
+
   it('이익률 카드도 고르면 영업이익 문단에 이어 쓴다', async () => {
     const { saved } = await run({ 'qoq:영업수익': 'B', 'qoq:영업이익': 'A', 'margin:영업이익': 'A' })
     expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 영업이익률은 7.2%에서 4.4%로 2.8%p 하락했습니다.')
     expect(blocks(saved)).toContain('영업수익은 전분기 대비 증가했습니다.')
   })
 
-  it('지난 값이 남는 문단이 있으면 검수에서 멈추고 이유를 알린다', async () => {
-    const { output, events } = await run({ 'qoq:영업이익': 'A' })
-    expect(output).toBeNull()
-    const failed = events.find((e) => e.type === 'review-failed')
-    expect(failed).toMatchObject({ problems: ['b5: 지난 값 "4.1%"가 남아 있다 (rate:영업수익:2Q→3Q)', 'b5: 지난 값 "520,100"가 남아 있다 (value:영업수익:3Q)'] })
-    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'REVIEW_FAILED' } })
+  it('고르지 않은 이야기의 지난 문장은 숫자와 증가·감소를 이번 값으로 바꾼다', async () => {
+    const { output, saved } = await run({ 'qoq:영업이익': 'A' })
+    expect(output).toBe('out.hwpx')
+    expect(blocks(saved)).toContain('영업수익은 전분기 대비 1.8% 증가한 529,500백만원입니다.')
   })
 
   it('직접 쓴 원인의 틀린 숫자는 반영 전에 잡히고, 다시 고르면 저장된다 (12-11 기준)', async () => {

@@ -44,3 +44,5 @@ tmp/
 .DS_Store
 Thumbs.db
 desktop.ini
+# 파이프라인 확인용 사례 (실제 자료가 있어 커밋하지 않는다. 만드는 법은 scripts/make-testdata.ts)
+testdata/

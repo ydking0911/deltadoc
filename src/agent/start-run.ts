@@ -1,5 +1,5 @@
 // 실행 하나를 시작한다. 웹 데모(브라우저)와 앱(메인 프로세스)이 같이 쓴다.
-// 다른 것은 io뿐이다: 파일 읽기, 사본에 쓰기, 다시 읽기, 원인·전망 후보를 내는 곳(LLM).
+// 다른 것은 io뿐이다: 파일 읽기, 사본에 쓰기, 다시 읽기, LLM 네 곳과 편집장(없으면 코드만으로 돈다).
 import type { CalcResult } from '../core/calculate.ts'
 import type { Thresholds } from '../core/find-patterns.ts'
 import type { ChangeLine } from '../shared/changes'
@@ -10,10 +10,15 @@ import { runReport } from './run-report.ts'
 
 export interface RunIo {
   read: CodeDepsInput['read']
-  /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다 */
-  patch(markdown: string): Promise<string>
+  /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다. DOCX는 수정 줄(lines)을 원본 자리에 쓴다 */
+  patch(markdown: string, lines: ChangeLine[]): Promise<string>
   reread: CodeDepsInput['reread']
+  views?: CodeDepsInput['views']
+  proposePairs?: CodeDepsInput['proposePairs']
+  proposeInterpretations?: CodeDepsInput['proposeInterpretations']
   proposeSources?: CodeDepsInput['proposeSources']
+  polish?: CodeDepsInput['polish']
+  proposePlan?: CodeDepsInput['proposePlan']
   aliases: string[][]
   thresholds: Thresholds
 }
@@ -28,9 +33,14 @@ export function startRun(io: RunIo, on: RunCallbacks): RunHandle {
     aliases: io.aliases,
     thresholds: io.thresholds,
     ask: (r) => broker.ask(r),
-    patch: (md) => ((markdown = md), io.patch(md)),
+    patch: (md, lines) => ((markdown = md), io.patch(md, lines)),
     reread: io.reread,
+    views: io.views,
+    proposePairs: io.proposePairs,
+    proposeInterpretations: io.proposeInterpretations,
     proposeSources: io.proposeSources,
+    polish: io.polish,
+    proposePlan: io.proposePlan,
     onDropped: on.dropped,
   })
   const run = {

@@ -150,7 +150,11 @@ const span = (a: ChartPoint, b: ChartPoint) => `${a.label}→${b.label}`
 const values = (item: string, ...ps: ChartPoint[]) => ps.map((p) => calcId('value', item, p.label))
 
 /** 항목 맞추기에 넘길 수치 쪽 이름: 수치 파일 항목 + 계산한 이익률(영업이익률). 보고서 표에 이익률 행이 있으면 짝이 된다 */
-export const numberNames = (input: PatternInput) => [...input.items.map((s) => s.item), ...(input.margin ? [`${input.margin.profit}률`] : [])]
+export const numberNames = (input: PatternInput) => [...input.items.map((s) => s.item), ...marginProfits(input).map((p) => `${p}률`)]
+
+/** 매출 대비 이익률을 계산하는 이익 항목: 영업이익이 먼저, 다음은 다른 이익 항목(당기순이익 등). 보고서 표의 "당기순이익률" 행에 쓴다 */
+export const marginProfits = (input: PatternInput): string[] =>
+  input.margin ? [input.margin.profit, ...input.items.filter((s) => s.profit && !s.extra && s.item !== input.margin!.profit).map((s) => s.item)] : []
 
 /** 카드 ID는 '패턴:항목'이다 */
 export function splitCardId(id: string): { pattern: string; item: string } {
