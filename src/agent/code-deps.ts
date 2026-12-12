@@ -9,6 +9,7 @@ import { findPatterns, numberNames, type Thresholds } from '../core/find-pattern
 import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, verifyPairs, type ItemPair } from '../core/match-items.ts'
 import { splitCardId } from '../core/find-patterns.ts'
+import { reportStyle, type ReportStyle } from '../core/report-style.ts'
 import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
@@ -68,6 +69,9 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
   let report = ''
   let memo = ''
   let calc: Calc | undefined
+  // 보고서 특징은 보고서 글이 같으면 한 번만 읽는다
+  let style: { md: string; s: ReportStyle } | undefined
+  const styleOf = (md: string) => (style?.md === md ? style.s : (style = { md, s: reportStyle(md) }).s)
   const nameOf = (item: string) => calc?.pairs.find((p) => p.numbers === item)?.report
   // 새 문단 자리(b{n}+항목)의 지난 분기 설명 줄(글머리표). 다듬기가 그 형식을 따르게 예시로 준다. 그 줄은 지워진다
   const lastLines = (location: string) => {
@@ -138,7 +142,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
     }),
-    views: (cards, c) => (i.views === false ? viewOptions([], c.input) : viewOptions(cards, c.input)),
+    views: (cards, c) => (i.views === false ? viewOptions([], c.input) : viewOptions(cards, c.input, styleOf(c.report))),
     // 고른 그래프·표는 그 항목 문장 바로 뒤(문장이 없으면 그 항목 문단 뒤)에 새 블록으로 넣는다
     viewLine(view, card, ids, at) {
       const after = viewMarkdown(view)
@@ -147,7 +151,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       const item = splitCardId(card.id).item
       return { location: `${/^b\d+/.exec(base)![0]}+${nameOf(item) ?? item}${VIEW_TAG}`, before: '', after, basis: [], choiceIds: ids }
     },
-    wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1))),
+    wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1)), styleOf(c.report)),
     // 표 숫자·한 줄 수치·숫자만 있는 글머리표는 숫자만 바꾸고, 지난 분기 설명 줄은 지운다. 사용자 선택 없이 들어간다
     tableLines: (c) => {
       const bullets = bulletLines(c.report, c.calc, c.pairs, c.periods)
