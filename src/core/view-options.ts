@@ -5,6 +5,7 @@ import type { Card, Option } from '../shared/choices'
 import { chooseChart } from './choose-chart.ts'
 import { splitCardId } from './find-patterns.ts'
 import type { InterpretInput } from './interpret.ts'
+import type { ReportStyle } from './report-style.ts'
 import { num } from './units.ts'
 
 /** 표·추이에 보이는 최근 기간 수 */
@@ -23,19 +24,24 @@ const KIND_NAME: Record<ChartKind, string> = {
   bar: '막대',
 }
 
-export function viewOptions(cards: Card[], input: InterpretInput): Option[] {
+export function viewOptions(cards: Card[], input: InterpretInput, style?: ReportStyle): Option[] {
   const out: Option[] = []
   const add = (o: Option) => out.some((x) => x.chart?.kind === o.chart?.kind && x.chart?.title === o.chart?.title) || out.push(o)
   const byName = new Map(input.items.map((s) => [s.item, s]))
   const items = [...new Set(cards.map((c) => splitCardId(c.id).item))].flatMap((i) => (byName.has(i) ? [byName.get(i)!] : []))
 
+  // 추이 그래프. 보고서에 차트가 있으면 그 모양(막대·꺾은선, 기간 수)으로 그리고 맨 앞에 둔다
+  const trend = (s: (typeof items)[number]) => {
+    const points = s.periods.slice(-(style?.chart?.periods ?? VIEW_PERIODS))
+    if (points.length < 3) return
+    const chart = chooseChart({ pattern: 'streak', item: s.item, unit: s.unit, points })
+    const kind = style?.chart?.kind === 'bar' ? 'bar' : chart.kind
+    add({ id: `trend:${s.item}`, label: `${KIND_NAME[kind]} · ${s.item} 최근 ${points.length}개 기간${style?.chart ? ' (보고서 차트 모양)' : ''}`, chart: { ...chart, kind } })
+  }
+  if (style?.chart) items.forEach(trend)
   for (const c of cards) add({ id: `chart:${c.id}`, label: `${KIND_NAME[c.chart.kind]} · ${c.chart.title}`, chart: c.chart })
   for (const s of items) {
-    const points = s.periods.slice(-VIEW_PERIODS)
-    if (points.length >= 3) {
-      const chart = chooseChart({ pattern: 'streak', item: s.item, unit: s.unit, points })
-      add({ id: `trend:${s.item}`, label: `${KIND_NAME.line} · ${s.item} 최근 ${points.length}개 기간`, chart })
-    }
+    trend(s)
     // 합계 항목이면 이번 기간의 구성. 빼는 부분이 있는 합계(영업이익 = 매출 - 비용)는 구성이 아니다
     const b = input.breakdowns?.find((x) => x.total === s.item)
     const parts = b?.parts.map((p) => byName.get(p.item))
