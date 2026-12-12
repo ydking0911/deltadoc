@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, bulletLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -148,6 +148,14 @@ describe('compareReports (9단계 결과 확인)', () => {
     expect(compareReports(md, got)).toEqual([])
   })
 
+  it('md의 그래프 블록과 DOCX의 차트 머리 + 데이터 표를 같다고 보고, 값이 다르면 잡는다', () => {
+    const spec = { kind: 'bar', series: [{ name: '광고', points: [{ label: '3Q24', value: 100 }, { label: '4Q24', value: 120 }] }] }
+    const want = `${md}\n\`\`\`chart\n${JSON.stringify(spec)}\n\`\`\`\n`
+    const docx = (v: number) => `${md}\n**차트 (세로 막대형)**\n\n| 항목 | 광고 |\n| --- | --- |\n| 3Q24 | 100 |\n| 4Q24 | ${v} |\n`
+    expect(compareReports(want, docx(120))).toEqual([])
+    expect(compareReports(want, docx(130))).toEqual(['5번째 블록 표 3행 2열: 기대 "120" / 결과 "130"'])
+  })
+
   it('다른 칸에 들어간 숫자, 바뀐 문단, 빠진 블록을 잡는다', () => {
     const got = '# 제목\n\n| 항목 | 3분기 |\n|---|---|\n| 23,300 | 영업이익 |\n\n영업이익은 23,000백만원입니다.\n'
     expect(compareReports(md, got)).toEqual([
@@ -184,5 +192,48 @@ describe('지난해 같은 분기 값이 없을 때 (카카오처럼 한 해 분
     expect(fig).toMatchObject({ location: 'b1', after: '영업수익 +1.8% QoQ │ FY24 +4% YoY' })
     expect(reviewNumbers([fig!], c)).toEqual([])
     expect(bulletLines(md, c, ps, periods).cleared).toMatchObject([{ location: 'b2:l0', after: '' }])
+  })
+})
+
+describe('실제 IR 모양 (카카오에서 찾은 것)', () => {
+  const md = ['| (단위: 십억원) | 1Q | 2Q | 3Q | YoY | QoQ |', '| --- | --- | --- | --- | --- | --- |', '| 매출 | 100 | 110 | 120 | 20% | 9% |', '| 당기순이익 | 5 | 6 | 7 | 40% | 17% |', '| 당기순이익률 | 5.0% | 5.5% | 5.8% | 0.8%p | 0.4%p |', '| 마케팅비 | 9 | 8 | 7 | -22% | -13% |', '', '광고 3Q24 +9% YoY, +10% QoQ'].join('\n')
+
+  it('한 줄 수치("광고 3Q24 +9% YoY")의 항목 이름을 읽는다', () => {
+    expect(reportItemsFromMarkdown(md)).toContain('광고')
+  })
+
+  it('영업이익이 아닌 이익 항목도 이익률을 계산하고, 수치 파일에 없는 기간의 칸은 지난 값을 남기지 않고 비운다', () => {
+    const real: InterpretInput = {
+      // 마케팅비는 2Q 값이 없다 (read-numbers 가 빈 기간을 빼고 읽은 모양)
+      items: [item('매출', [100, 110, 120, 125]), item('영업이익', [10, 11, 12, 13], { profit: true }), item('당기순이익', [5, 6, 7, 10], { profit: true }), { ...item('마케팅비', [9, 7, 6]), periods: item('마케팅비', [9, 7, 6]).periods.map((p, i) => ({ ...p, label: ['1Q', '3Q', '4Q'][i]! })) }],
+      margin: { revenue: '매출', profit: '영업이익' },
+    }
+    real.items.forEach((s) => s.periods.forEach((p, i) => s.item !== '마케팅비' && (p.label = `${i + 1}Q`)))
+    const c = calculate(real)
+    expect(c.find((x) => x.id === 'margin:당기순이익률:4Q')?.value).toBeCloseTo(8)
+    const p = matchItems(numberNames(real), reportItemsFromMarkdown(md)).pairs
+    const lines = tableLines(md, c, p, ['1Q', '2Q', '3Q', '4Q'])
+    const out = applyLines(md, lines)
+    expect(out).toContain('| 당기순이익률 | 5.5% | 5.8% | 8.0% |')
+    expect(out).toContain('| 마케팅비 |  | 7 | 6 |')
+  })
+})
+
+describe('chartLines', () => {
+  it('차트 열은 지난 값이 맞는 항목으로 찾아 한 기간 밀고, 못 찾은 열은 지난 값을 옮기고 이번 기간은 비운다', () => {
+    const md = ['**차트 (세로 막대형)**', '', '| 항목 | 플랫폼 | 기타 | 합계 |', '| --- | --- | --- | --- |', '| 1Q | 100 | 7 | 211 |', '| 2Q | 110 | 8 | 221 |', '| 3Q | 120 | 9 | 241 |', '', '| 항목 | OPM |', '| --- | --- |', '| 1Q | 10 |', '| 2Q | 10.0 |', '| 3Q | 10.0 |'].join('\n')
+    const real: InterpretInput = {
+      // 이름이 같은 "기타"는 다른 뜻이라 값이 맞지 않는다. 합계는 매출(반올림 차이 1까지)
+      items: [item('매출', [210, 220, 240, 250]), item('플랫폼 부문', [100, 110, 120, 125]), item('기타', [1, 2, 3, 4]), item('영업이익', [21, 22, 24, 30], { profit: true })],
+      margin: { revenue: '매출', profit: '영업이익' },
+    }
+    real.items.forEach((s) => s.periods.forEach((p, i) => (p.label = `${i + 1}Q`)))
+    const c = calculate(real)
+    const lines = chartLines(md, c, ['1Q', '2Q', '3Q', '4Q'])
+    const out = applyLines(md, lines)
+    expect(out).toContain('| 2Q | 110 | 8 | 220 |')
+    expect(out).toContain('| 4Q | 125 |  | 250 |')
+    expect(out).toContain('| 4Q | 12.0 |')
+    expect(reviewNumbers(lines, c)).toEqual([])
   })
 })
