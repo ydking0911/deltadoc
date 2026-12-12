@@ -68,12 +68,10 @@ describe('codeDeps (LLM 없이)', () => {
     expect(blocks(saved)).toContain('영업수익은 전분기 대비 증가했습니다.')
   })
 
-  it('지난 값이 남는 문단이 있으면 검수에서 멈추고 이유를 알린다', async () => {
-    const { output, events } = await run({ 'qoq:영업이익': 'A' })
-    expect(output).toBeNull()
-    const failed = events.find((e) => e.type === 'review-failed')
-    expect(failed).toMatchObject({ problems: ['b5: 지난 값 "4.1%"가 남아 있다 (rate:영업수익:2Q→3Q)', 'b5: 지난 값 "520,100"가 남아 있다 (value:영업수익:3Q)'] })
-    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'REVIEW_FAILED' } })
+  it('고르지 않은 이야기의 지난 문장은 숫자와 증가·감소를 이번 값으로 바꾼다', async () => {
+    const { output, saved } = await run({ 'qoq:영업이익': 'A' })
+    expect(output).toBe('out.hwpx')
+    expect(blocks(saved)).toContain('영업수익은 전분기 대비 1.8% 증가한 529,500백만원입니다.')
   })
 
   it('직접 쓴 원인의 틀린 숫자는 반영 전에 잡히고, 다시 고르면 저장된다 (12-11 기준)', async () => {
