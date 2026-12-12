@@ -90,4 +90,4 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$TOKEN" | ssh demo docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: 컨테이너 바꾸기
-        run: ssh demo bash -s -- "$IMAGE:${{ github.sha }}" "${{ vars.DEMO_PORT || '8080' }}" < deploy/demo-up.sh
+        run: ssh demo bash -s -- "$IMAGE:${{ github.sha }}" "${{ vars.DEMO_PORT || '8080' }}" "${{ vars.DEMO_BIND || '0.0.0.0' }}" < deploy/demo-up.sh

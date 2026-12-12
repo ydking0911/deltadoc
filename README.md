@@ -175,8 +175,33 @@ GitHub 저장소 **Settings → Secrets and variables → Actions**:
 | Secret | `DEPLOY_KNOWN_HOSTS` | (권장) `ssh-keyscan -p <포트> <호스트>` 출력. 없으면 배포 때 처음 본 키를 믿는다 |
 | Variable | `DEPLOY_SSH_PORT` | (선택) SSH 포트. 기본 22 |
 | Variable | `DEMO_PORT` | (선택) 데모를 열 서버 포트. 기본 8080 |
+| Variable | `DEMO_BIND` | (선택) 데모를 열 주소. 기본 `0.0.0.0`. Cloudflare Tunnel을 쓰면 `127.0.0.1` |
 
-GHCR 로그인은 배포 작업의 일회용 토큰으로 서버에서 잠깐 하고 끝나면 로그아웃하므로, 서버에 GitHub 토큰을 두지 않습니다. 심사관 주소는 `http://<공인 IP>:<DEMO_PORT>` 입니다.
+GHCR 로그인은 배포 작업의 일회용 토큰으로 서버에서 잠깐 하고 끝나면 로그아웃하므로, 서버에 GitHub 토큰을 두지 않습니다.
+
+### 도메인 (https://deltadoc.online)
+
+심사관 주소는 **https://deltadoc.online** 입니다. Cloudflare Tunnel이 서버에서 Cloudflare 쪽으로 연결을 열어 두므로, HTTPS가 붙고 집 공인 IP가 드러나지 않으며 공유기에서 데모 포트를 열 필요가 없습니다. 배포용 SSH 포트포워딩은 그대로 둡니다.
+
+1. **도메인을 Cloudflare에 넣는다.** Cloudflare에서 샀으면 이미 들어가 있다. 다른 곳에서 샀으면 Cloudflare 대시보드에서 도메인을 추가(Free 플랜)하고, 알려 주는 네임서버 두 개를 산 곳의 네임서버 설정에 넣는다. Cloudflare에 Active로 뜰 때까지 기다린다(보통 몇 분~몇 시간).
+2. **터널을 만든다.** Cloudflare 대시보드의 Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared, 이름은 `deltadoc-demo`. 설치 안내의 명령에 들어 있는 토큰(`eyJ...`)을 복사한다.
+3. **서버에서 `cloudflared` 를 띄운다.** 토큰은 서버의 파일에만 둔다.
+
+   ```bash
+   touch ~/cloudflared.env && chmod 600 ~/cloudflared.env && nano ~/cloudflared.env
+   ```
+
+   파일 내용은 `TUNNEL_TOKEN=eyJ...` 한 줄이다.
+
+   ```bash
+   docker run -d --name cloudflared --restart unless-stopped --network host --env-file ~/cloudflared.env cloudflare/cloudflared:latest tunnel --no-autoupdate run
+   ```
+
+4. **주소를 잇는다.** 터널의 Public Hostname에 Domain `deltadoc.online`(Subdomain 비움), Service `HTTP` · `localhost:8080` 을 넣는다. `www` 도 쓰려면 Subdomain `www` 로 하나 더 넣는다.
+5. https://deltadoc.online 이 열리고 넣기 화면에 AI 안내가 보이는지 확인한다.
+6. **바깥에서 바로 들어오는 길을 닫는다.** GitHub Variable `DEMO_BIND` 를 `127.0.0.1` 로 두고 Deploy demo를 다시 돌린 뒤, 공유기의 8080 포트포워딩을 지운다. `http://<공인 IP>:8080` 이 더는 열리지 않으면 된다.
+7. Cloudflare의 SSL/TLS → Edge Certificates에서 **Always Use HTTPS** 를 켠다.
+
 
 ## 기술 스택
 
