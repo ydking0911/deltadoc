@@ -2,6 +2,9 @@
   "name": "deltadoc",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "postinstall": "install-electron",
     "dev": "electron-vite dev",
@@ -11,7 +14,8 @@
     "test": "vitest run",
     "preview:data": "node preview/build-cards.ts",
     "preview:charts": "vite --config preview/vite.config.ts",
-    "demo": "vite --config demo/vite.config.ts"
+    "demo": "vite --config demo/vite.config.ts",
+    "demo:build": "vite build --config demo/vite.config.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.4",

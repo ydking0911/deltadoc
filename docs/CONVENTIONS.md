@@ -136,7 +136,7 @@ gh pr create --title "[FEAT] 엑셀 수치 추출" --body-file pr.md --base main
 - **kordoc의 선택 의존성은 설치 파일에 넣지 않는다.** `onnxruntime-node`(294MB), `sharp`, `@hyzyla/pdfium`, `@huggingface/tokenizers`, `zxing-wasm` 은 OCR·PDF·이미지용이라 이 프로그램에 필요 없다. 개발 폴더에는 설치되지만, 설치 파일을 만들 때 electron-builder의 `files` 설정에서 뺀다.
 - kordoc은 메인 프로세스에서만 부른다. 화면과 preload에서는 import하지 않는다.
 - **kordoc에 넘기는 글은 줄바꿈을 LF로 바꿔서 넘긴다.** CRLF가 섞이면 고친 내용은 맞게 들어가도 `patchHwpx` 의 검증 결과가 "다름"으로 나온다. 줄바꿈 정리는 `adapters/kordoc` 에서 한다.
-- DB, 서버, Docker는 쓰지 않는다. 프로그램 하나가 사용자 PC에서 혼자 돈다.
+- 앱에는 DB, 서버, Docker를 쓰지 않는다. 프로그램 하나가 사용자 PC에서 혼자 돈다. Docker는 심사용 웹 데모(정적 파일)를 개인 서버에 올리는 데만 쓴다 (README "웹 데모 배포").
 - 스택을 바꾸거나 큰 의존성을 추가할 때는 기획서의 결정 표에 한 줄을 남긴다.
 
 ## 4. 코드 구조
@@ -189,9 +189,11 @@ data/          실제 공시 자료. 커밋하지 않는다 (8절)
 |---|---|
 | `npm run dev` | 개발 모드로 앱 실행 |
 | `npm run check` | 타입 검사 + 린트 + 테스트. PR 전에 반드시 돌린다 |
+| `npm run demo:build` | 웹 데모 정적 파일 빌드 (`demo/dist`) |
 | `npm run dist` | Windows 설치 파일 빌드 |
 
-- PR과 `main` 푸시마다 GitHub Actions가 `npm ci` 와 `npm run check` 를 돌린다. 외부 API 키 없이 통과해야 한다.
+- PR과 `dev`·`main` 푸시마다 GitHub Actions가 `npm ci` 와 `npm run check`, `npm run demo:build` 를 돌린다(`.github/workflows/ci.yml`). 외부 API 키 없이 통과해야 한다.
+- `main` 에 머지되면 웹 데모를 개인 서버에 배포한다(`.github/workflows/deploy-demo.yml`). 서버 주소와 SSH 키는 GitHub Secrets에만 두고 저장소에 쓰지 않는다.
 - 줄바꿈은 LF로 통일한다(`.gitattributes`).
 - 코드에 절대 경로나 특정 PC의 경로를 넣지 않는다. 경로는 `path` 모듈로 만든다.
 
