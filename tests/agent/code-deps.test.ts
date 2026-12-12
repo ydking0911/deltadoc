@@ -50,7 +50,7 @@ describe('codeDeps (LLM 없이)', () => {
     const { output, saved, events } = await run({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })
     expect(output).toBe('out.hwpx')
     expect(blocks(saved)).toEqual(blocks(fixture('q4-report.edited.md')))
-    expect(events.filter((e) => e.type === 'card')).toHaveLength(20) // 정답 19개 + 지난 보고서에 문장이 있는 영업수익
+    expect(events.filter((e) => e.type === 'card')).toHaveLength(21) // 정답 19개 + 지난 보고서에 문장이 있는 영업수익 + 지난 보고서에 없는 기타수익
   })
 
   it('추이 그래프를 고르면 문단 바로 뒤에 chart 블록으로 들어가고 검수·확인을 통과한다', async () => {

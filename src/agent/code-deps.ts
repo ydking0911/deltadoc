@@ -60,6 +60,8 @@ export interface Matched {
   report: string
   pairs: ItemPair[]
   mentioned: string[]
+  /** 수치 파일에만 있고 지난 보고서에 짝이 없는 항목. 다룰지 묻는다 */
+  fresh: string[]
 }
 export interface Calc extends Matched {
   calc: CalcResult[]
@@ -99,13 +101,14 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
         const llm = verifyPairs(await i.proposePairs(free, left), free, md).filter((p) => left.includes(p.report))
         pairs = [...pairs, ...llm.filter((p, k) => llm.findIndex((q) => q.numbers === p.numbers || q.report === p.report) === k)]
       }
-      return { input, report: md, pairs, mentioned: mentionedItems(md, pairs) }
+      const fresh = input.items.filter((s) => !s.extra && !pairs.some((p) => p.numbers === s.item)).map((s) => s.item)
+      return { input, report: md, pairs, mentioned: mentionedItems(md, pairs), fresh }
     },
     calculate(m) {
       calc = { ...m, calc: calculate(m.input), periods: m.input.items[0]?.periods.map((p) => p.label) ?? [] }
       return calc
     },
-    findPatterns: (c) => findPatterns({ ...c.input, mentioned: c.mentioned }, i.thresholds),
+    findPatterns: (c) => findPatterns({ ...c.input, mentioned: c.mentioned, fresh: c.fresh }, i.thresholds),
     async interpret(cards, c) {
       const out = interpret(cards, c.input)
       if (!i.proposeInterpretations) return out
@@ -139,7 +142,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
         memo,
       })
       if (!raw.stories.length) return codePlan(cards) // 부르다 실패하면 빈 답이다
-      const { plan, dropped } = checkPlan(raw, cards, c.mentioned)
+      const { plan, dropped } = checkPlan(raw, cards, c.mentioned, c.fresh)
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
     }),
