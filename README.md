@@ -145,7 +145,7 @@ docker run --rm -p 8080:8080 --env-file .env.local deltadoc-demo
 
 `npm run demo`(5200)로 화면을 고치면서 볼 때는 `npm run demo:server` 를 함께 띄우면 `/api` 가 8787로 이어집니다.
 
-**AI 호출 제한.** 실행 한 번(누리 기준)에 API 호출이 약 30번, 비용이 약 $0.37 듭니다. 그래서 모든 방문자를 합쳐 **AI 실행 시간당 10번, 하루 50번**만 받습니다. 실행 하나는 호출 80번, 60분까지 씁니다. 한도를 넘거나 키가 없으면 AI 없이 코드 후보만으로 끝까지 돕니다. 남은 횟수와 자료가 어디로 가는지는 넣기 화면에 보입니다. 한도는 환경 변수 `DEMO_AI_RUNS_PER_HOUR`, `DEMO_AI_RUNS_PER_DAY`, `DEMO_AI_CALLS_PER_RUN`, `DEMO_AI_RUN_MINUTES` 로 바꿉니다. 셈은 메모리에만 있어 서버를 다시 켜면 처음부터 셉니다.
+**AI 하루 예산.** 모든 방문자를 합쳐 AI에 **하루(한국 시간) $8**까지만 씁니다. 호출마다 받은 입력·출력 토큰 수에 `config/llm.json`의 단가(gpt-5.5: 100만 토큰당 입력 $5, 출력 $30)를 곱해 쌓고, $8에 닿으면 자정까지 새 실행과 호출을 받지 않습니다. 이미 보낸 호출은 끊지 않아 동시에 돌던 만큼 조금 넘을 수 있습니다. 실행 한 번(누리 기준)이 약 $0.37이라 하루 약 20번입니다. 실행 하나는 호출 80번, 60분까지 씁니다(남용 방지). 예산을 다 썼거나 키가 없으면 AI 없이 코드 후보만으로 끝까지 돕니다. 남은 예산과 자료가 어디로 가는지는 넣기 화면에 보입니다. 사용액은 Docker 볼륨 `deltadoc-demo-data`의 `/data/ai-budget.json`에 남아 배포·재시작해도 이어 셉니다. 바꾸려면 환경 변수 `DEMO_AI_USD_PER_DAY`, `DEMO_AI_CALLS_PER_RUN`, `DEMO_AI_RUN_MINUTES` 를 씁니다. 모델 단가가 바뀌면 `config/llm.json`의 `price`도 고칩니다. OpenAI 대시보드의 프로젝트 예산도 같이 걸어 두면 한 겹 더 막힙니다.
 
 - **CI** (`.github/workflows/ci.yml`): PR과 `dev`·`main` 푸시마다 `npm run check` 와 `npm run demo:build`.
 - **CD** (`.github/workflows/deploy-demo.yml`): `main` 에 머지되면 이미지를 `ghcr.io/ydking0911/deltadoc-demo` 에 올리고, SSH로 서버에 들어가 `deploy/demo-up.sh` 로 `deltadoc-demo` 컨테이너를 바꿉니다. Actions 탭의 **Deploy demo → Run workflow** 로 손으로도 돌립니다.
@@ -163,7 +163,7 @@ docker run --rm -p 8080:8080 --env-file .env.local deltadoc-demo
    touch ~/deltadoc-demo.env && chmod 600 ~/deltadoc-demo.env && nano ~/deltadoc-demo.env
    ```
 
-   파일 내용은 `OPENAI_API_KEY=...` 한 줄이다. 한도를 바꾸려면 `DEMO_AI_RUNS_PER_HOUR=10` 같은 줄을 더한다.
+   파일 내용은 `OPENAI_API_KEY=...` 한 줄이다. 예산을 바꾸려면 `DEMO_AI_USD_PER_DAY=8` 같은 줄을 더한다.
 
 GitHub 저장소 **Settings → Secrets and variables → Actions**:
 

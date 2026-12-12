@@ -41,12 +41,12 @@ export const aiResults = {
 
 export type AiResult<P extends AiPlace> = z.infer<(typeof aiResults)[P]>
 
-/** GET /api/ai. remaining은 모든 방문자를 합친 남은 실행 수, resetsAt은 한도를 다 썼을 때 다시 열리는 시각(ms) */
+/** GET /api/ai. 돈은 모든 방문자를 합친 오늘(한국 시간) 사용액과 하루 예산(달러), resetsAt은 예산을 다 썼을 때 다시 열리는 시각(ms) */
 export interface AiStatus {
   enabled: boolean
   provider: 'openai' | 'claude' | null
-  remaining: number
-  perHour: number
-  perDay: number
+  spentUsd: number
+  budgetUsd: number
+  remainingUsd: number
   resetsAt: number | null
 }

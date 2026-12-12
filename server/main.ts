@@ -5,7 +5,9 @@ import { serve } from '@hono/node-server'
 import OpenAI from 'openai'
 import { claudeLlm } from '../src/adapters/llm/claude.ts'
 import { openaiLlm } from '../src/adapters/llm/openai.ts'
-import { createAiLimit } from './ai-limit.ts'
+import llmConfig from '../config/llm.json' with { type: 'json' }
+import { createAiBudget } from './ai-limit.ts'
+import { budgetFile } from './budget-file.ts'
 import { createApp, type AppOptions } from './app.ts'
 
 for (const file of ['.env.local', '.env']) {
@@ -26,23 +28,26 @@ const client = { timeout: 90_000, maxRetries: 1 }
 function llm(): AppOptions['llm'] {
   if (process.env.OPENAI_API_KEY) {
     const openai = new OpenAI(client)
-    return { provider: 'openai', create: () => openaiLlm(openai) }
+    return { provider: 'openai', create: () => openaiLlm(openai), price: llmConfig.openai.price }
   }
   if (process.env.ANTHROPIC_API_KEY) {
     const anthropic = new Anthropic(client)
-    return { provider: 'claude', create: () => claudeLlm(anthropic) }
+    return { provider: 'claude', create: () => claudeLlm(anthropic), price: llmConfig.claude.price }
   }
   return undefined
 }
 
 const app = createApp({
   llm: llm(),
-  limit: createAiLimit({
-    perHour: env('DEMO_AI_RUNS_PER_HOUR', 10),
-    perDay: env('DEMO_AI_RUNS_PER_DAY', 50),
-    callsPerRun: env('DEMO_AI_CALLS_PER_RUN', 80),
-    runMinutes: env('DEMO_AI_RUN_MINUTES', 60),
-  }),
+  budget: createAiBudget(
+    {
+      usdPerDay: env('DEMO_AI_USD_PER_DAY', 8),
+      callsPerRun: env('DEMO_AI_CALLS_PER_RUN', 80),
+      runMinutes: env('DEMO_AI_RUN_MINUTES', 60),
+    },
+    // 하루 사용액을 남길 파일. 없으면 메모리에만 둔다 (서버를 다시 켜면 0부터)
+    { store: process.env.DEMO_AI_STATE_FILE ? budgetFile(process.env.DEMO_AI_STATE_FILE) : undefined },
+  ),
   publicDir: process.env.DEMO_PUBLIC_DIR ?? 'demo/dist',
 })
 

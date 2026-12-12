@@ -7,14 +7,14 @@ import { compress } from 'hono/compress'
 import { secureHeaders } from 'hono/secure-headers'
 import type { LlmUse, llmPlaces } from '../src/adapters/llm/places.ts'
 import { AI_API, AI_RUN_HEADER, aiPlaces, aiRequests, type AiPlace, type AiStatus } from '../src/shared/ai-api.ts'
-import type { AiLimit } from './ai-limit.ts'
+import { usdOf, type AiBudget } from './ai-limit.ts'
 
 type Places = Omit<ReturnType<typeof llmPlaces>, 'uses'>
 
 export interface AppOptions {
   /** 호출 하나마다 새 네 곳을 만든다(uses가 쌓이지 않게). 키가 없으면 undefined */
-  llm?: { provider: 'openai' | 'claude'; create(): Places & { uses: LlmUse[] } }
-  limit: AiLimit
+  llm?: { provider: 'openai' | 'claude'; create(): Places & { uses: LlmUse[] }; /** 100만 토큰당 달러 */ price: { input: number; output: number } }
+  budget: AiBudget
   /** 웹 데모 빌드 폴더. 없으면 정적 파일을 내지 않는다 (테스트) */
   publicDir?: string
   log?: (line: string) => void
@@ -42,12 +42,12 @@ function prepare(place: AiPlace, raw: unknown): ((p: Places) => Promise<unknown>
   }
 }
 
-export function createApp({ llm, limit, publicDir, log = console.log }: AppOptions) {
+export function createApp({ llm, budget, publicDir, log = console.log }: AppOptions) {
   const app = new Hono()
   app.use(secureHeaders())
   app.use(compress())
 
-  const status = (): AiStatus => ({ enabled: !!llm, provider: llm?.provider ?? null, ...limit.status() })
+  const status = (): AiStatus => ({ enabled: !!llm, provider: llm?.provider ?? null, ...budget.status() })
 
   app.get('/api/health', (c) => c.json({ ok: true }))
   app.get(AI_API, (c) => c.json(status()))
@@ -56,9 +56,10 @@ export function createApp({ llm, limit, publicDir, log = console.log }: AppOptio
 
   app.post(`${AI_API}/runs`, (c) => {
     if (!llm) return c.json({ error: 'OFF' }, 503)
-    const r = limit.start()
-    if ('limited' in r) return c.json({ error: 'LIMIT', resetsAt: r.resetsAt }, 429)
-    log(`[demo] AI 실행 시작 (남은 ${r.remaining})`)
+    const r = budget.start()
+    if ('limited' in r) return c.json({ error: 'BUDGET', resetsAt: r.resetsAt }, 429)
+    const s = budget.status()
+    log(`[demo] AI 실행 시작 (오늘 $${s.spentUsd.toFixed(2)} / $${s.budgetUsd})`)
     return c.json(r)
   })
 
@@ -68,12 +69,17 @@ export function createApp({ llm, limit, publicDir, log = console.log }: AppOptio
     if (!llm) return c.json({ error: 'OFF' }, 503)
     const run = prepare(place, await c.req.json().catch(() => undefined))
     if (!run) return c.json({ error: 'BAD_REQUEST' }, 400)
-    const used = limit.use(c.req.header(AI_RUN_HEADER) ?? '')
+    const used = budget.use(c.req.header(AI_RUN_HEADER) ?? '')
     if (used === 'unknown') return c.json({ error: 'NO_RUN' }, 403)
-    if (used === 'spent') return c.json({ error: 'LIMIT' }, 429)
+    if (used === 'too_many') return c.json({ error: 'TOO_MANY_CALLS' }, 429)
+    if (used === 'over_budget') return c.json({ error: 'BUDGET' }, 429)
     const places = llm.create()
     const result = await run(places)
-    for (const u of places.uses) log(`[demo] ${u.place} 입력 ${u.input} 출력 ${u.output} 토큰 ${u.ms}ms${u.error ? ` 실패: ${u.error.slice(0, 200)}` : ''}`)
+    for (const u of places.uses) {
+      const usd = usdOf(u, llm.price)
+      budget.record(usd)
+      log(`[demo] ${u.place} 입력 ${u.input} 출력 ${u.output} 토큰 $${usd.toFixed(4)} ${u.ms}ms${u.error ? ` 실패: ${u.error.slice(0, 200)}` : ''}`)
+    }
     return c.json({ result })
   })
 

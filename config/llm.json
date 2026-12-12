@@ -1,5 +1,5 @@
 {
-  "note": "LLM 네 곳(기획서 7절)에 쓰는 모델. 키가 있는 쪽을 쓴다: OPENAI_API_KEY → openai, ANTHROPIC_API_KEY → claude",
-  "claude": { "model": "claude-opus-5-5", "effort": "low" },
-  "openai": { "model": "gpt-5.5", "effort": "low" }
+  "note": "LLM 네 곳(기획서 7절)에 쓰는 모델. 키가 있는 쪽을 쓴다: OPENAI_API_KEY → openai, ANTHROPIC_API_KEY → claude. price는 100만 토큰당 달러(웹 데모의 하루 예산 계산, server/ai-limit.ts). 모델을 바꾸면 단가도 바꾼다",
+  "claude": { "model": "claude-opus-5-5", "effort": "low", "price": { "input": 4, "output": 20 } },
+  "openai": { "model": "gpt-5.5", "effort": "low", "price": { "input": 5, "output": 30 } }
 }
