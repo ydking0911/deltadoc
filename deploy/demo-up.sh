@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 서버에서 웹 데모 컨테이너를 새 이미지로 바꾼다. 배포 워크플로(.github/workflows/deploy-demo.yml)가 SSH로 넘겨 실행한다.
 # 손으로 돌릴 때: bash deploy/demo-up.sh ghcr.io/ydking0911/deltadoc-demo:latest 8080
+# LLM 키: 서버의 ~/deltadoc-demo.env 에 OPENAI_API_KEY=... (chmod 600). 한도는 DEMO_AI_RUNS_PER_HOUR, DEMO_AI_RUNS_PER_DAY
 set -euo pipefail
 
 image=$1
@@ -12,7 +13,16 @@ trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 
 docker pull "$image"
 docker rm -f "$name" >/dev/null 2>&1 || true
-docker run -d --name "$name" --restart unless-stopped -p "$port:80" "$image" >/dev/null
+# LLM 키는 서버의 이 파일에만 둔다 (GitHub을 거치지 않는다). 없으면 AI 없이 코드 후보만으로 돈다
+env_file="$HOME/deltadoc-demo.env"
+env_args=()
+if [ -f "$env_file" ]; then
+  env_args=(--env-file "$env_file")
+else
+  echo "$env_file 이 없어 AI 후보 없이 띄웁니다" >&2
+fi
+docker run -d --name "$name" --restart unless-stopped --read-only --tmpfs /tmp \
+  ${env_args[@]+"${env_args[@]}"} -p "$port:8080" "$image" >/dev/null
 
 status=starting
 for _ in $(seq 1 30); do

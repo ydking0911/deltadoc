@@ -31,7 +31,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # 마지막 단계(nginx)에는 RUN이 없어서 arm64도 에뮬레이션 없이 만든다
+      # 마지막 단계(node:24-alpine)에는 RUN이 없어서 arm64도 에뮬레이션 없이 만든다
       - uses: docker/build-push-action@v7
         with:
           context: .
