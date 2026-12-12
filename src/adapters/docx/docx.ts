@@ -3,6 +3,7 @@
 // 원본의 양식은 건드리지 않는다: 글은 바뀐 글자만 그 글자가 있던 런에서 바꾸고, 새 문단·표·차트는 보고서에 있는 것을 본떠 만든다.
 import JSZip from 'jszip'
 import type { ChangeLine } from '../../shared/changes'
+import type { FormSlot, ReportForm } from '../../shared/form'
 
 interface Node {
   name: string
@@ -203,6 +204,45 @@ export async function readDocx(data: Uint8Array): Promise<string> {
   return read(d.xml, d.charts, d.chartXml).blocks.map((b) => b.md).join('\n\n')
 }
 
+/**
+ * 양식: 쪽(명시적 쪽 나눔), 쪽 크기, 머리글·바닥글, 블록마다 쪽·칸 너비·차트 크기.
+ * ponytail: 쪽은 쪽 나눔만 센다. 글이 넘쳐 생기는 쪽은 Word가 그려야 알아서, 넣은 것이 칸을 넘는지로 대신 본다
+ */
+export async function readDocxForm(data: Uint8Array): Promise<ReportForm> {
+  const d = await load(data)
+  const { xml, blocks } = read(d.xml, d.charts, d.chartXml)
+  const num = (re: RegExp, from: string) => Number(re.exec(from)?.[1] ?? 0)
+  const sect = /<w:sectPr\b[\s\S]*?<\/w:sectPr>/.exec(xml.slice(xml.lastIndexOf('<w:sectPr')))?.[0] ?? ''
+  const pgSz = /<w:pgSz\b[^>]*>/.exec(sect)?.[0] ?? ''
+  const pgMar = /<w:pgMar\b[^>]*>/.exec(sect)?.[0] ?? ''
+  const page = { w: num(/w:w="(\d+)"/, pgSz), h: num(/w:h="(\d+)"/, pgSz), landscape: /landscape/.test(pgSz) }
+  const body = page.w - num(/w:left="(\d+)"/, pgMar) - num(/w:right="(\d+)"/, pgMar)
+  const breaks = [...xml.matchAll(/<w:br\b[^>]*w:type="page"[^>]*>|<w:pageBreakBefore\b(?![^>]*w:val="(?:0|false)")[^>]*>/g)].map((m) => m.index)
+  const pageAt = (at: number) => 1 + breaks.filter((b) => b < at).length
+  const root = parseXml(xml)
+  const cells = root.flatMap((n) => find(n, 'w:tc'))
+  const widthAt = (at: number) => {
+    const tc = cells.filter((c) => c.start <= at && at < c.end).sort((a, b) => a.end - a.start - (b.end - b.start))[0]
+    const w = tc && find(tc, 'w:tcW')[0]
+    return w ? Number(attr(xml, w, 'w:w') ?? body) : body
+  }
+  const slots: FormSlot[] = blocks.flatMap((b, i): FormSlot[] => {
+    if (b.where.kind === 'caption') return []
+    const at = b.where.node.start
+    const kind = b.where.kind === 'p' ? (b.where.heading ? 'heading' : 'text') : b.where.kind
+    const ext = b.where.kind === 'chart' ? /<wp:extent\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/.exec(outer(xml, b.where.node)) : null
+    return [{ location: `b${i}`, kind, page: pageAt(at), width: widthAt(at), ...(ext ? { size: { cx: Number(ext[1]), cy: Number(ext[2]) } } : {}), md: b.md }]
+  })
+  const texts = async (re: RegExp) =>
+    Promise.all(
+      Object.keys(d.zip.files)
+        .filter((f) => re.test(f))
+        .sort()
+        .map(async (f) => [...(await d.zip.file(f)!.async('string')).matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/g)].map((m) => unesc(m[1]!)).join('')),
+    ).then((xs) => xs.filter((x) => x.trim()))
+  return { unit: '쪽', pages: breaks.length + 1, page, header: await texts(/^word\/header\d*\.xml$/), footer: await texts(/^word\/footer\d*\.xml$/), slots }
+}
+
 // ---------- 쓰기 ----------
 
 interface Splice {
@@ -314,8 +354,8 @@ export interface DocxPatch {
   skipped: string[]
 }
 
-/** 수정 줄을 원본 DOCX에 반영한다. 위치는 readDocx 마크다운의 블록 번호다 */
-export async function patchDocxBytes(data: Uint8Array, lines: ChangeLine[]): Promise<DocxPatch> {
+/** 수정 줄을 원본 DOCX에 반영한다. 위치는 readDocx 마크다운의 블록 번호다. rename은 머리글·바닥글 글(지난 기간 이름)을 바꾼다 */
+export async function patchDocxBytes(data: Uint8Array, lines: ChangeLine[], rename?: (text: string) => string): Promise<DocxPatch> {
   const d = await load(data)
   const { xml, blocks } = read(d.xml, d.charts, d.chartXml)
   const out: Splice[] = []
@@ -414,6 +454,11 @@ export async function patchDocxBytes(data: Uint8Array, lines: ChangeLine[]): Pro
     }
     put('word/_rels/document.xml.rels', rels)
     put('[Content_Types].xml', types)
+  }
+  // 머리글·바닥글은 본문 블록이 아니라 수정 줄이 없다. 글 조각마다 기간 이름만 바꾼다
+  for (const part of rename ? Object.keys(d.zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)) : []) {
+    const x = await d.zip.file(part)!.async('string')
+    put(part, x.replace(/(<w:t\b[^>]*>)([^<]*)(<\/w:t>)/g, (_, a: string, t: string, b: string) => a + esc(rename!(unesc(t))) + b))
   }
   return { data: await d.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), skipped }
 }
