@@ -52,11 +52,15 @@ function missing(expected: string, got: string): string[] {
 }
 
 type Mode = 'auto' | 'pick'
+/** 이번 실행에서 사람에게 물은 빈 칸 */
+let fills: string[] = []
 const answer = (mode: Mode) => (r: ChoiceRequest): ChoiceAnswer => {
   if (r.kind === 'data') return { requestId: r.id, picks: mode === 'pick' ? r.cards.slice(0, 1).map((c) => c.id) : [] }
   if (r.kind === 'view') return { requestId: r.id, pick: r.options[0]!.id }
   if (r.kind === 'wording') return r.options[0] ? { requestId: r.id, pick: r.options[0].id } : { requestId: r.id, skip: true }
   if (r.kind === 'apply') return { requestId: r.id, pick: r.problems.length ? 'no' : 'yes' }
+  // 값이 없는 칸은 비워 둔다(사람이 적을 값을 지어내지 않는다). 물은 칸은 요약에 남긴다
+  if (r.kind === 'fill') fills.push(`${r.label} (지난 "${r.before}")`)
   return { requestId: r.id, skip: true }
 }
 
@@ -64,6 +68,7 @@ async function runCase(c: NonNullable<Awaited<ReturnType<typeof readCase>>>, mod
   let saved = ''
   let lines: ChangeLine[] = []
   let retries = 0
+  fills = []
   const deps = codeDeps({
     read: async () => ({ numbers: readNumbers(c.sheet, rules).input, report: c.report, memo: c.memo }),
     aliases,
@@ -111,8 +116,8 @@ for (const name of names) {
     lines.push('', `## ${mode === 'auto' ? '자동 수정만' : '이야기마다 첫 선택'}`)
     if (r.error) lines.push(`멈춤: ${r.error.error.message}`, ...r.problems.map((p) => `- ${p}`), ...(r.problems.length ? [] : [r.error.error.detail ?? '']))
     else {
-      lines.push(`저장함 · 자동 줄 ${auto.length}개 (비운 칸 ${blanked.length}, 지운 지난 설명 ${dropped.length}) · 고른 줄 ${r.lines.length - auto.length}개 (그래프·표 ${views.length})`)
-      for (const l of blanked) lines.push(`- 값이 없어 비움: ${l.location} (지난 "${l.before}")`)
+      lines.push(`저장함 · 자동 줄 ${auto.length}개 (물은 빈 칸 ${fills.length}·비워 둠 ${blanked.length}, 지운 지난 설명 ${dropped.length}) · 고른 줄 ${r.lines.length - auto.length}개 (그래프·표 ${views.length})`)
+      for (const f of fills) lines.push(`- 물은 빈 칸: ${f}`)
       const result = applyLines(c.report, r.lines)
       await writeFile(path.join(out, `${mode}.md`), result)
       // DOCX: 원본에 반영하고 다시 읽어, 마크다운으로 기대한 결과와 블록마다 견준다
