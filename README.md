@@ -24,6 +24,7 @@ npm ci
 npm run dev      # Electron 앱
 npm run demo     # 웹 데모 (http://localhost:5200)
 npm run check    # 타입 검사 + 테스트
+npm run demo:build  # 웹 데모 정적 파일 (demo/dist)
 ```
 
 앱이 뜨면 **샘플 → 한빛**을 누르고 **시작**을 누릅니다. 카드마다 숫자 키로 고르고, Enter로 넣거나 반영하고, Esc로 뺍니다.
@@ -129,7 +130,41 @@ LLM은 2·4·6단계의 정해진 네 곳에서 후보를 내기만 합니다. �
 ## 앱과 웹 데모
 
 - **앱 (Electron):** `npm ci` 뒤 `npm run dev`. 웹 데모와 같은 화면(`src/renderer`)과 같은 실행기를 쓰고, 파일 읽기·실행·저장은 메인 프로세스가 합니다. 지난 분기 보고서로 HWPX를 넣으면 kordoc으로 읽고, 고른 것을 같은 양식의 사본에 반영해 HWPX로 저장합니다 ("샘플: 한빛"이 HWPX 샘플). 원인·전망 후보는 아직 웹 데모처럼 저장해 둔 예시 응답을 재생합니다. Claude API를 붙일 때 키는 저장소 루트의 `.env` 에 둡니다 (`.env.example` 참고).
-- **웹 데모:** `npm run demo` → http://localhost:5200. 기획서 4절의 ① 넣기 → ② 작업(원본 수치 · 보고서 · 카드와 선택지, 에이전트 커서) → ③ 저장 화면을 실제 실행기(`runReport` + `codeDeps`)로 돌립니다. "샘플 넣기"는 합성 수치와 합성 3분기 보고서를 넣고, 내 xlsx·csv와 보고서 마크다운도 넣을 수 있습니다. 앱과 다른 점: 보고서는 HWPX 대신 마크다운(kordoc이 바꾼 모양)을 넣고 결과도 마크다운으로 내려받으며, 원인·전망 후보는 메모가 샘플과 같을 때만 저장해 둔 예시 응답을 재생합니다 (LLM 호출 없음, 화면에 "저장해 둔 예시 응답"으로 표시).
+- **웹 데모:** `npm run demo` → http://localhost:5200 (서버에 올리는 방법은 아래 "웹 데모 배포"). 기획서 4절의 ① 넣기 → ② 작업(원본 수치 · 보고서 · 카드와 선택지, 에이전트 커서) → ③ 저장 화면을 실제 실행기(`runReport` + `codeDeps`)로 돌립니다. "샘플 넣기"는 합성 수치와 합성 3분기 보고서를 넣고, 내 xlsx·csv와 보고서 마크다운도 넣을 수 있습니다. 앱과 다른 점: 보고서는 HWPX 대신 마크다운(kordoc이 바꾼 모양)을 넣고 결과도 마크다운으로 내려받으며, 원인·전망 후보는 메모가 샘플과 같을 때만 저장해 둔 예시 응답을 재생합니다 (LLM 호출 없음, 화면에 "저장해 둔 예시 응답"으로 표시).
+
+## 웹 데모 배포
+
+심사관이 설치 없이 볼 수 있게 웹 데모를 개인 서버에 올립니다. 웹 데모는 정적 파일뿐이라(LLM은 저장해 둔 응답 재생, 키 없음) nginx 이미지 하나로 돕니다.
+
+```bash
+npm run demo:build                            # demo/dist 에 정적 파일
+docker build -t deltadoc-demo .               # nginx 이미지 (Dockerfile, deploy/nginx.conf)
+docker run --rm -p 8080:80 deltadoc-demo      # http://localhost:8080
+```
+
+- **CI** (`.github/workflows/ci.yml`): PR과 `dev`·`main` 푸시마다 `npm run check` 와 `npm run demo:build`.
+- **CD** (`.github/workflows/deploy-demo.yml`): `main` 에 머지되면 이미지를 `ghcr.io/ydking0911/deltadoc-demo` 에 올리고, SSH로 서버에 들어가 `deploy/demo-up.sh` 로 `deltadoc-demo` 컨테이너를 바꿉니다. Actions 탭의 **Deploy demo → Run workflow** 로 손으로도 돌립니다.
+
+### 처음 한 번 준비
+
+서버(Docker가 도는 Linux):
+
+1. 배포용 사용자가 `docker` 를 sudo 없이 쓸 수 있게 한다: `sudo usermod -aG docker <사용자>` 뒤 다시 로그인.
+2. 배포용 SSH 키를 만들어 공개 키를 서버의 `~/.ssh/authorized_keys` 에 넣는다. 비밀번호 로그인은 끄는 것이 좋다.
+3. 공유기에서 SSH 포트와 데모 포트(기본 8080)를 서버로 포트포워딩한다. 서버에 `ufw` 가 켜져 있으면 두 포트를 연다.
+
+GitHub 저장소 **Settings → Secrets and variables → Actions**:
+
+| 종류 | 이름 | 값 |
+|---|---|---|
+| Secret | `DEPLOY_HOST` | 서버의 공인 IP 또는 DDNS 주소 |
+| Secret | `DEPLOY_USER` | 서버 사용자 이름 |
+| Secret | `DEPLOY_SSH_KEY` | 배포용 SSH 개인 키 전체 |
+| Secret | `DEPLOY_KNOWN_HOSTS` | (권장) `ssh-keyscan -p <포트> <호스트>` 출력. 없으면 배포 때 처음 본 키를 믿는다 |
+| Variable | `DEPLOY_SSH_PORT` | (선택) SSH 포트. 기본 22 |
+| Variable | `DEMO_PORT` | (선택) 데모를 열 서버 포트. 기본 8080 |
+
+GHCR 로그인은 배포 작업의 일회용 토큰으로 서버에서 잠깐 하고 끝나면 로그아웃하므로, 서버에 GitHub 토큰을 두지 않습니다. 심사관 주소는 `http://<공인 IP>:<DEMO_PORT>` 입니다.
 
 ## 기술 스택
 
