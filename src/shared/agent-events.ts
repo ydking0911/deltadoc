@@ -1,7 +1,7 @@
 // 메인 → 화면 진행 이벤트. 화면은 agent 이름으로 커서 색과 표시 이름을 정한다 (CONVENTIONS 6절).
-import type { Card, ChoiceRequest } from './choices'
+import type { Card, ChoiceRequest, EditPlan } from './choices'
 
-export type AgentName = 'find' | 'calc' | 'review' | 'edit'
+export type AgentName = 'find' | 'calc' | 'review' | 'edit' | 'editor'
 
 /** 기획서 v0.2 7절의 단계 */
 export type StepName =
@@ -9,6 +9,7 @@ export type StepName =
   | 'match'
   | 'calc'
   | 'candidates'
+  | 'plan'
   | 'choose'
   | 'changes'
   | 'review'
@@ -33,6 +34,7 @@ type Body =
   | { type: 'step'; step: StepName }
   | { type: 'cursor'; step: StepName; agent: AgentName; where: Where }
   | { type: 'card'; step: StepName; agent: AgentName; card: Card }
+  | { type: 'plan'; step: StepName; agent: AgentName; plan: EditPlan }
   | { type: 'wait'; step: StepName; request: ChoiceRequest }
   | { type: 'review-failed'; step: StepName; attempt: number; problems: string[] }
   | { type: 'done'; step: StepName; output: string }

@@ -4,13 +4,51 @@
 import type { Card, Option } from '../shared/choices'
 import type { CalcResult } from './calculate.ts'
 import { splitCardId, type Period } from './find-patterns.ts'
+import { signedPct, type ReportStyle } from './report-style.ts'
 import { num } from './units.ts'
 
 /**
  * 카드 하나의 A·B 문장. name은 보고서에 쓸 항목 이름(항목 맞추기 결과), 없으면 수치 파일 이름에서 괄호를 뺀다.
  * 카드의 근거 ID로 계산 결과를 찾으므로 근거가 모자라면 빈 배열을 돌려준다.
  */
-export function wordings(card: Card, calc: CalcResult[], period: Period = '분기', name?: string): Option[] {
+export function wordings(card: Card, calc: CalcResult[], period: Period = '분기', name?: string, style?: ReportStyle): Option[] {
+  const base = plain(card, calc, period, name)
+  const s = style?.bullets ? noted(card, calc, period, name, style) : undefined
+  return s ? [s, ...base] : base
+}
+
+/**
+ * 개조식 보고서의 증감·연속 문장: "- (QoQ) 매출 -4%", "- 구독 7분기 연속 증가". 금액 단위가 자연스러우면 ", 106억원"을 붙인다.
+ * 실제 IR은 금액을 "1,921십억원"으로 쓰지 않아(표에 둔다) 십억원 같은 단위면 금액을 뺀다.
+ */
+function noted(card: Card, calc: CalcResult[], period: Period, name: string | undefined, style: ReportStyle): Option | undefined {
+  const { pattern, item } = splitCardId(card.id)
+  const basis = (card.basis ?? []).map((id) => calc.find((c) => c.id === id)).filter((c) => c !== undefined)
+  const label = name ?? item.replace(/\([^)]*\)/g, '').trim()
+  const amountOf = (v: CalcResult) => (/^(억원|백만원|조원|원)$/.test(v.unit) ? `, ${num(v.value)}${v.unit}` : '')
+  const option = (text: string, ids: (CalcResult | undefined)[]) => ({ id: `${card.id}/S`, label: `${style.mark}${text}`, basis: ids.flatMap((c) => (c ? [c.id] : [])) })
+  if (pattern === 'streak') {
+    const s = basis.find((c) => c.kind === 'streak')
+    const last = basis.filter((c) => c.kind === 'value').at(-1)
+    if (!s || !last || last.value < 0) return undefined
+    const amount = amountOf(last)
+    return option(`${label} ${Math.abs(s.value)}${s.unit} 연속 ${s.value > 0 ? '증가' : '감소'}${amount}`, [s, amount ? last : undefined])
+  }
+  if (pattern !== 'qoq' && pattern !== 'yoy' && pattern !== 'flat') return undefined
+  const r = basis.find((c) => c.kind === 'rate')
+  const [from, to] = r?.period.split('→') ?? []
+  const after = basis.find((c) => c.kind === 'value' && c.period === to)
+  const before = basis.find((c) => c.kind === 'value' && c.period === from)
+  if (!r || !after) return undefined
+  const tag = pattern === 'yoy' || period === '년' ? 'YoY' : 'QoQ'
+  // 적자가 이어지면 증감률은 방향이 헷갈린다("-14 → -27"이 "-93%"). 숫자 없이 "적자 확대·축소"로 쓴다. 부호가 바뀐 것은 sign-flip 카드가 다룬다
+  if (after.value < 0 || (before && before.value < 0)) return before && before.value < 0 && after.value < 0 ? option(`(${tag}) ${label} 적자 ${after.value < before.value ? '확대' : '축소'}`, []) : undefined
+  const amount = amountOf(after)
+  const change = pattern === 'flat' ? `${tag === 'YoY' ? '전년' : '전분기'}와 비슷한 수준` : signedPct(r.value, style)
+  return option(`(${tag}) ${label} ${change}${amount}`, [pattern === 'flat' ? undefined : r, amount ? after : undefined])
+}
+
+function plain(card: Card, calc: CalcResult[], period: Period, name?: string): Option[] {
   const { pattern, item } = splitCardId(card.id)
   const basis = (card.basis ?? []).map((id) => calc.find((c) => c.id === id)).filter((c) => c !== undefined)
   const of = (kind: string) => basis.filter((c) => c.kind === kind)

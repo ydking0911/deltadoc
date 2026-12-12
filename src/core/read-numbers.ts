@@ -94,13 +94,17 @@ export function readNumbers(sheet: CellSheet, rules: BreakdownRule[] = [], reven
     const extra = extraUnit !== undefined
     const unit = extra ? cs.get(extraUnit!) : unitCol ? cs.get(unitCol) : (sheetUnit ?? '백만원')
     if (!unit || (extra ? unit.includes('%') : !MONEY.includes(unit))) continue // 비율·주식 수 등은 뺀다
-    const periods = periodCols.map((p) => point(r, p.col, p.label))
-    if (periods.some((p) => p === null)) continue
+    // 빈 칸이 있는 행도 이번·지난 기간 값이 있으면 읽고, 빈 기간만 뺀다 (공시가 일부 분기를 싣지 않는 일이 흔하다).
+    // ponytail: 빈 기간을 건너뛴 앞뒤 값도 이어진 것으로 보아 "N분기 연속"을 센다. 틀리게 나오면 연속 판정에서 빈 기간을 끊는다
+    const all = periodCols.map((p) => point(r, p.col, p.label))
+    if (!all.at(-1) || !all.at(-2)) continue
+    const periods = all.filter((p) => p !== null)
+    if (periods.length < all.length) notes.push(`${r}행 ${name}: 빈 기간 ${periodCols.filter((_, k) => !all[k]).map((p) => p.label).join(', ')}은 빼고 읽음`)
     const [y0, y1] = quarterly ? yCols.slice(-2).map((p) => point(r, p.col, p.label)) : []
     items.push({
       item: name,
       unit,
-      periods: periods as ChartPoint[],
+      periods,
       ...(y0 && y1 ? { yoy: { before: y0, after: y1 } } : {}),
       profit: !extra && /이익|손익/.test(name),
       ...(extra ? { extra } : {}),
