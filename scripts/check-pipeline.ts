@@ -5,7 +5,7 @@
 // 두 방식으로 돈다. auto: 이야기를 모두 빼고 코드가 자동으로 고치는 것만. pick: 이야기마다 첫 데이터·첫 그래프·첫 문장을 고른다.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { parse } from 'kordoc'
+import { patchDocxBytes, readDocx } from '../src/adapters/docx/docx.ts'
 import { csvCells } from '../src/adapters/csv/parse-csv.ts'
 import { readHwpx } from '../src/adapters/kordoc/hwpx.ts'
 import { loadCells } from '../src/adapters/xlsx/read-cells.ts'
@@ -14,7 +14,7 @@ import { runReport } from '../src/agent/run-report.ts'
 import { numberNames } from '../src/core/find-patterns.ts'
 import { matchItems, reportItemsFromMarkdown } from '../src/core/match-items.ts'
 import { readNumbers, type BreakdownRule } from '../src/core/read-numbers.ts'
-import { applyLines, blocks } from '../src/core/report-lines.ts'
+import { applyLines, blocks, compareReports } from '../src/core/report-lines.ts'
 import { reportUnit, scaleInput } from '../src/core/units.ts'
 import { VIEW_TAG } from '../src/core/view-options.ts'
 import type { ChangeLine } from '../src/shared/changes'
@@ -39,14 +39,9 @@ async function readCase(dir: string) {
   let report: string
   if (rf.endsWith('.md')) report = lf(rb.toString('utf8'))
   else if (rf.endsWith('.hwpx')) report = await readHwpx(rb)
-  else {
-    // ponytail: DOCX는 읽기만 kordoc으로 한다. 제자리 고치기는 #79. 그때까지 결과는 md로 본다
-    const r = await parse(rb, { charts: true })
-    if (!r.success) throw new Error(`${rf}: ${r.error}`)
-    report = lf(r.markdown)
-  }
+  else report = await readDocx(rb)
   const opt = async (f: string) => (files.includes(f) ? lf(await readFile(path.join(dir, f), 'utf8')) : undefined)
-  return { nf, rf, sheet, report, memo: (await opt('memo.md')) ?? '', expected: await opt('expected.md') }
+  return { nf, rf, sheet, report, bytes: rb, memo: (await opt('memo.md')) ?? '', expected: await opt('expected.md') }
 }
 
 /** 정답 블록 중 결과에 같은 블록이 없는 것. 자리로 견주면 한 블록이 빠질 때 뒤가 모두 달라 보여서 블록 단위로 찾는다 */
@@ -120,6 +115,14 @@ for (const name of names) {
       for (const l of blanked) lines.push(`- 값이 없어 비움: ${l.location} (지난 "${l.before}")`)
       const result = applyLines(c.report, r.lines)
       await writeFile(path.join(out, `${mode}.md`), result)
+      // DOCX: 원본에 반영하고 다시 읽어, 마크다운으로 기대한 결과와 블록마다 견준다
+      if (c.rf.endsWith('.docx')) {
+        const patched = await patchDocxBytes(c.bytes, r.lines)
+        await writeFile(path.join(out, `${mode}.docx`), patched.data)
+        // 앱의 결과 확인(compareReports)과 같은 비교: md의 그래프 블록은 DOCX의 차트 머리 + 표와 같게 본다
+        const diff = compareReports(result, await readDocx(patched.data))
+        lines.push(`DOCX 반영: 건너뜀 ${patched.skipped.length}개, 다시 읽은 결과와 다른 곳 ${diff.length}개`, ...patched.skipped.slice(0, 10).map((x) => `- 건너뜀 ${x}`), ...diff.slice(0, 10).map((x) => `- ${x}`))
+      }
       if (c.expected) {
         const diff = missing(c.expected, result)
         lines.push(`정답 블록 ${blocks(c.expected).length}개 중 결과에 없는 것 ${diff.length}개`, ...diff.map((d) => `- ${d.replace(/\n/g, ' ⏎ ').slice(0, 160)}`))

@@ -490,12 +490,24 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
  * 9단계 결과 확인: 저장한 파일을 다시 읽은 것(got)이 기대한 결과(expected = applyLines)와 블록·표 칸까지 같은지 본다.
  * 고친 곳이 다른 칸에 들어가거나, 고르지 않은 곳이 바뀌어도 잡는다. 띄어쓰기 수와 표 구분 줄 모양(|---| 와 | --- |)은 보지 않는다
  */
+/**
+ * 그래프 블록을 형식과 상관없는 모양으로: md의 \`\`\`chart 는 DOCX에서 차트 머리("**차트 (세로 막대형)**") + 데이터 표가 된다.
+ * 둘 다 "**차트**" + 표(행이 기간, 열이 계열)로 맞춘다
+ */
+function asChart(b: string): string[] {
+  if (/^\*\*차트 \(.*\)\*\*$/.test(b)) return ['**차트**']
+  if (!b.startsWith('```chart')) return [b]
+  const spec = JSON.parse(b.replace(/^```chart\n/, '').replace(/\n```$/, '')) as { series: { name: string; points: { label: string; value: number }[] }[] }
+  const rows = (spec.series[0]?.points ?? []).map((p, k) => [p.label, ...spec.series.map((x) => String(x.points[k]?.value ?? ''))])
+  return ['**차트**', [['항목', ...spec.series.map((x) => x.name)], ['---', ...spec.series.map(() => '---')], ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')]
+}
+
 export function compareReports(expected: string, got: string): string[] {
   const norm = (b: string) =>
     b.startsWith('|')
       ? b.split('\n').filter((r) => !/^\|[\s:|-]+\|$/.test(r.trim())).map((r) => cells(r).map(squash))
       : squash(b)
-  const [e, g] = [blocks(expected), blocks(got)]
+  const [e, g] = [blocks(expected).flatMap(asChart), blocks(got).flatMap(asChart)]
   const problems: string[] = []
   for (let i = 0; i < Math.max(e.length, g.length); i++) {
     const [a, b] = [e[i], g[i]]
