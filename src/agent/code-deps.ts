@@ -16,6 +16,7 @@ import { reportUnit, scaleInput } from '../core/units.ts'
 import { VIEW_TAG, viewMarkdown, viewOptions } from '../core/view-options.ts'
 import { wordings } from '../core/wordings.ts'
 import type { Card, EditPlan } from '../shared/choices'
+import type { ChangeLine } from '../shared/changes'
 import type { SourceRef } from '../shared/sources'
 import type { Deps } from './run-report.ts'
 
@@ -40,8 +41,8 @@ export interface CodeDepsInput {
   onDropped?(cardId: string, dropped: { label: string; reason: string }[]): void
   thresholds: Thresholds
   ask: Deps<Loaded, Matched, Calc>['ask']
-  /** 8단계: 고친 마크다운을 사본에 반영하고 결과 파일 경로를 돌려준다 (HWPX는 kordoc patch) */
-  patch(markdown: string): Promise<string>
+  /** 8단계: 고친 마크다운을 사본에 반영하고 결과 파일 경로를 돌려준다 (HWPX는 kordoc patch, DOCX는 수정 줄을 제자리에) */
+  patch(markdown: string, lines: ChangeLine[]): Promise<string>
   /** 9단계: 결과 파일을 다시 읽은 마크다운 */
   reread(output: string): Promise<string>
   /** 그래프·표를 보고서에 넣을 수 있는지. HWPX는 kordoc이 넣지 못하므로 문장만 고른다 */
@@ -174,7 +175,7 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       const lines = all.filter((l) => !l.location.endsWith(VIEW_TAG))
       return [...reviewNumbers(lines, calc!.calc), ...staleValues(report, lines, calc!.calc, calc!.periods.at(-2) ?? '', calc!.periods)]
     },
-    patch: (lines) => i.patch(applyLines(report, lines)),
+    patch: (lines) => i.patch(applyLines(report, lines), lines),
     // 다시 읽은 결과가 기대한 결과(지난 보고서 + 수정 목록)와 블록·표 칸까지 같은지 본다. 고르지 않은 곳이 바뀌어도 잡는다
     verify: async (output, lines) => compareReports(applyLines(report, lines), await i.reread(output)),
     ask: i.ask,

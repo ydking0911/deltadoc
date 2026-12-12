@@ -10,8 +10,8 @@ import { runReport } from './run-report.ts'
 
 export interface RunIo {
   read: CodeDepsInput['read']
-  /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다 */
-  patch(markdown: string): Promise<string>
+  /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다. DOCX는 수정 줄(lines)을 원본 자리에 쓴다 */
+  patch(markdown: string, lines: ChangeLine[]): Promise<string>
   reread: CodeDepsInput['reread']
   views?: CodeDepsInput['views']
   proposePairs?: CodeDepsInput['proposePairs']
@@ -33,7 +33,7 @@ export function startRun(io: RunIo, on: RunCallbacks): RunHandle {
     aliases: io.aliases,
     thresholds: io.thresholds,
     ask: (r) => broker.ask(r),
-    patch: (md) => ((markdown = md), io.patch(md)),
+    patch: (md, lines) => ((markdown = md), io.patch(md, lines)),
     reread: io.reread,
     views: io.views,
     proposePairs: io.proposePairs,

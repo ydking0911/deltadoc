@@ -1,5 +1,5 @@
 // 화면의 요청을 받아 파일을 읽고, 실행기를 돌리고, 결과를 저장한다 (계약: src/shared/ipc.ts).
-// 실행기(start-run)와 규칙(core)은 웹 데모와 같은 코드다. 여기서 다른 것은 파일과 HWPX(kordoc)뿐이다.
+// 실행기(start-run)와 규칙(core)은 웹 데모와 같은 코드다. 여기서 다른 것은 파일과 HWPX(kordoc)·DOCX뿐이다.
 import { app, dialog, ipcMain, shell } from 'electron'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -7,6 +7,7 @@ import aliasesJson from '../../config/item-aliases.json'
 import breakdowns from '../../config/breakdowns.json'
 import thresholds from '../../config/pattern-thresholds.json'
 import { csvCells } from '../adapters/csv/parse-csv'
+import { patchDocxBytes, readDocx } from '../adapters/docx/docx'
 import { patchHwpxBytes, readHwpx } from '../adapters/kordoc/hwpx'
 import { claudeLlm } from '../adapters/llm/claude'
 import { openaiLlm } from '../adapters/llm/openai'
@@ -14,6 +15,7 @@ import { exampleMemo, replaySources } from '../adapters/llm/replay-sources'
 import { loadCells } from '../adapters/xlsx/read-cells'
 import { startRun } from '../agent/start-run'
 import { readNumbers, type BreakdownRule } from '../core/read-numbers'
+import type { ChangeLine } from '../shared/changes'
 import type { ChoiceAnswer } from '../shared/choices'
 import { CH, type SampleFiles } from '../shared/ipc'
 import type { NumbersFile, ReportFile, RunHandle, RunMessage } from '../shared/run'
@@ -27,6 +29,8 @@ interface Report {
   markdown: string
   /** HWPX 원본. 없으면 마크다운 보고서다 */
   hwpx?: Uint8Array
+  /** DOCX 원본 */
+  docx?: Uint8Array
 }
 
 // 창 하나, 작업 하나. 마지막으로 읽은 두 파일과 지금 도는 실행을 기억한다
@@ -54,16 +58,21 @@ async function loadReport(file: string): Promise<Report> {
   const name = path.basename(file)
   const data = await readFile(file)
   if (/\.hwpx$/i.test(name)) return { name, markdown: await readHwpx(data), hwpx: data }
+  if (/\.docx$/i.test(name)) return { name, markdown: await readDocx(data), docx: data }
   return { name, markdown: lf(data.toString('utf8')) }
 }
 
 /** 원본은 두고, 임시 폴더의 사본에 쓴다. 저장할 곳은 저장 화면에서 고른다 */
-async function writeCopy(report: Report, markdown: string): Promise<string> {
+async function writeCopy(report: Report, markdown: string, lines: ChangeLine[]): Promise<string> {
   const dir = path.join(app.getPath('temp'), 'deltadoc')
   await mkdir(dir, { recursive: true })
   const out = path.join(dir, report.name.replace(/(\.\w+)$/, '.이번분기$1'))
   if (report.hwpx) {
     const patched = await patchHwpxBytes(report.hwpx, markdown)
+    if (patched.skipped.length) console.warn('[deltadoc] 반영하지 못한 곳:', patched.skipped)
+    await writeFile(out, patched.data)
+  } else if (report.docx) {
+    const patched = await patchDocxBytes(report.docx, lines)
     if (patched.skipped.length) console.warn('[deltadoc] 반영하지 못한 곳:', patched.skipped)
     await writeFile(out, patched.data)
   } else {
@@ -111,7 +120,7 @@ export function registerReportIpc(): void {
     const handle = startRun(
       {
         read: async () => ({ numbers: numbers.read.input, report: report.markdown, memo }),
-        patch: async (markdown) => (session.output = await writeCopy(report, markdown)),
+        patch: async (markdown, lines) => (session.output = await writeCopy(report, markdown, lines)),
         reread: async (file) => (await loadReport(file)).markdown,
         views: !report.hwpx, // HWPX에는 그래프·표 블록을 넣지 못한다
         ...llm,
