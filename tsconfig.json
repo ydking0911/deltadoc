@@ -28,6 +28,7 @@
     "tests",
     "preview",
     "demo",
+    "server",
     "electron.vite.config.ts"
   ]
 }

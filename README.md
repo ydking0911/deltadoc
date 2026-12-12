@@ -25,6 +25,7 @@ npm run dev      # Electron 앱
 npm run demo     # 웹 데모 (http://localhost:5200)
 npm run check    # 타입 검사 + 테스트
 npm run demo:build  # 웹 데모 정적 파일 (demo/dist)
+npm run demo:server # 웹 데모 + AI 후보 서버 (http://localhost:8787)
 ```
 
 앱이 뜨면 **샘플 → 한빛**을 누르고 **시작**을 누릅니다. 카드마다 숫자 키로 고르고, Enter로 넣거나 반영하고, Esc로 뺍니다.
@@ -130,17 +131,21 @@ LLM은 2·4·6단계의 정해진 네 곳에서 후보를 내기만 합니다. �
 ## 앱과 웹 데모
 
 - **앱 (Electron):** `npm ci` 뒤 `npm run dev`. 웹 데모와 같은 화면(`src/renderer`)과 같은 실행기를 쓰고, 파일 읽기·실행·저장은 메인 프로세스가 합니다. 지난 분기 보고서로 HWPX를 넣으면 kordoc으로 읽고, 고른 것을 같은 양식의 사본에 반영해 HWPX로 저장합니다 ("샘플: 한빛"이 HWPX 샘플). 원인·전망 후보는 아직 웹 데모처럼 저장해 둔 예시 응답을 재생합니다. Claude API를 붙일 때 키는 저장소 루트의 `.env` 에 둡니다 (`.env.example` 참고).
-- **웹 데모:** `npm run demo` → http://localhost:5200 (서버에 올리는 방법은 아래 "웹 데모 배포"). 기획서 4절의 ① 넣기 → ② 작업(원본 수치 · 보고서 · 카드와 선택지, 에이전트 커서) → ③ 저장 화면을 실제 실행기(`runReport` + `codeDeps`)로 돌립니다. "샘플 넣기"는 합성 수치와 합성 3분기 보고서를 넣고, 내 xlsx·csv와 보고서 마크다운도 넣을 수 있습니다. 앱과 다른 점: 보고서는 HWPX 대신 마크다운(kordoc이 바꾼 모양)을 넣고 결과도 마크다운으로 내려받으며, 원인·전망 후보는 메모가 샘플과 같을 때만 저장해 둔 예시 응답을 재생합니다 (LLM 호출 없음, 화면에 "저장해 둔 예시 응답"으로 표시).
+- **웹 데모:** `npm run demo` → http://localhost:5200 (서버에 올리는 방법은 아래 "웹 데모 배포"). 기획서 4절의 ① 넣기 → ② 작업(원본 수치 · 보고서 · 카드와 선택지, 에이전트 커서) → ③ 저장 화면을 실제 실행기(`runReport` + `codeDeps`)로 돌립니다. "샘플 넣기"는 합성 수치와 합성 3분기 보고서를 넣고, 내 xlsx·csv와 보고서 마크다운도 넣을 수 있습니다. 앱과 다른 점: 보고서는 HWPX 대신 마크다운(kordoc이 바꾼 모양)을 넣고 결과도 마크다운으로 내려받으며, LLM 네 곳은 데모 서버(`npm run demo:server`, 8787)가 키를 들고 대신 부릅니다. 서버가 없거나 키가 없거나 호출 한도를 넘으면 코드 후보만 나오고, 한빛 예시 메모일 때만 저장해 둔 원인·전망 응답을 재생합니다.
 
 ## 웹 데모 배포
 
-심사관이 설치 없이 볼 수 있게 웹 데모를 개인 서버에 올립니다. 웹 데모는 정적 파일뿐이라(LLM은 저장해 둔 응답 재생, 키 없음) nginx 이미지 하나로 돕니다.
+심사관이 설치 없이 자기 파일을 넣어 볼 수 있게 웹 데모를 개인 서버에 올립니다. 이미지 하나(Node)가 웹 데모 정적 파일과 데모 서버(`server/`)를 함께 냅니다. 데모 서버는 LLM 키를 들고 LLM 네 곳을 대신 부릅니다. 지시문은 서버에만 있고, 브라우저는 자료만 보냅니다(`src/shared/ai-api.ts`).
 
 ```bash
-npm run demo:build                            # demo/dist 에 정적 파일
-docker build -t deltadoc-demo .               # nginx 이미지 (Dockerfile, deploy/nginx.conf)
-docker run --rm -p 8080:80 deltadoc-demo      # http://localhost:8080
+npm run demo:build && npm run demo:server     # http://localhost:8787 (키는 .env.local 의 OPENAI_API_KEY)
+docker build -t deltadoc-demo .               # 이미지 (Dockerfile)
+docker run --rm -p 8080:8080 --env-file .env.local deltadoc-demo
 ```
+
+`npm run demo`(5200)로 화면을 고치면서 볼 때는 `npm run demo:server` 를 함께 띄우면 `/api` 가 8787로 이어집니다.
+
+**AI 호출 제한.** 실행 한 번(누리 기준)에 API 호출이 약 30번, 비용이 약 $0.37 듭니다. 그래서 모든 방문자를 합쳐 **AI 실행 시간당 10번, 하루 50번**만 받습니다. 실행 하나는 호출 80번, 60분까지 씁니다. 한도를 넘거나 키가 없으면 AI 없이 코드 후보만으로 끝까지 돕니다. 남은 횟수와 자료가 어디로 가는지는 넣기 화면에 보입니다. 한도는 환경 변수 `DEMO_AI_RUNS_PER_HOUR`, `DEMO_AI_RUNS_PER_DAY`, `DEMO_AI_CALLS_PER_RUN`, `DEMO_AI_RUN_MINUTES` 로 바꿉니다. 셈은 메모리에만 있어 서버를 다시 켜면 처음부터 셉니다.
 
 - **CI** (`.github/workflows/ci.yml`): PR과 `dev`·`main` 푸시마다 `npm run check` 와 `npm run demo:build`.
 - **CD** (`.github/workflows/deploy-demo.yml`): `main` 에 머지되면 이미지를 `ghcr.io/ydking0911/deltadoc-demo` 에 올리고, SSH로 서버에 들어가 `deploy/demo-up.sh` 로 `deltadoc-demo` 컨테이너를 바꿉니다. Actions 탭의 **Deploy demo → Run workflow** 로 손으로도 돌립니다.
@@ -152,6 +157,13 @@ docker run --rm -p 8080:80 deltadoc-demo      # http://localhost:8080
 1. 배포용 사용자가 `docker` 를 sudo 없이 쓸 수 있게 한다: `sudo usermod -aG docker <사용자>` 뒤 다시 로그인.
 2. 배포용 SSH 키를 만들어 공개 키를 서버의 `~/.ssh/authorized_keys` 에 넣는다. 비밀번호 로그인은 끄는 것이 좋다.
 3. 공유기에서 SSH 포트와 데모 포트(기본 8080)를 서버로 포트포워딩한다. 서버에 `ufw` 가 켜져 있으면 두 포트를 연다.
+4. LLM 키를 서버의 `~/deltadoc-demo.env` 에 둔다. 키는 GitHub을 거치지 않는다. 키나 한도를 바꾸면 컨테이너를 다시 만들어야 반영되므로(`docker restart` 로는 안 된다) Actions에서 Deploy demo를 다시 돌린다.
+
+   ```bash
+   touch ~/deltadoc-demo.env && chmod 600 ~/deltadoc-demo.env && nano ~/deltadoc-demo.env
+   ```
+
+   파일 내용은 `OPENAI_API_KEY=...` 한 줄이다. 한도를 바꾸려면 `DEMO_AI_RUNS_PER_HOUR=10` 같은 줄을 더한다.
 
 GitHub 저장소 **Settings → Secrets and variables → Actions**:
 
