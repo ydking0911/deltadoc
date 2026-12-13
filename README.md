@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="resources/logo.svg" alt="" width="96">
+</p>
+
 <h1 align="center">deltadoc</h1>
 
 <p align="center">
@@ -24,6 +28,8 @@ npm ci
 npm run dev      # Electron 앱
 npm run demo     # 웹 데모 (http://localhost:5200)
 npm run check    # 타입 검사 + 테스트
+npm run demo:build  # 웹 데모 정적 파일 (demo/dist)
+npm run demo:server # 웹 데모 + AI 후보 서버 (http://localhost:8787)
 ```
 
 앱이 뜨면 **샘플 → 한빛**을 누르고 **시작**을 누릅니다. 카드마다 숫자 키로 고르고, Enter로 넣거나 반영하고, Esc로 뺍니다.
@@ -129,7 +135,77 @@ LLM은 2·4·6단계의 정해진 네 곳에서 후보를 내기만 합니다. �
 ## 앱과 웹 데모
 
 - **앱 (Electron):** `npm ci` 뒤 `npm run dev`. 웹 데모와 같은 화면(`src/renderer`)과 같은 실행기를 쓰고, 파일 읽기·실행·저장은 메인 프로세스가 합니다. 지난 분기 보고서로 HWPX를 넣으면 kordoc으로 읽고, 고른 것을 같은 양식의 사본에 반영해 HWPX로 저장합니다 ("샘플: 한빛"이 HWPX 샘플). 원인·전망 후보는 아직 웹 데모처럼 저장해 둔 예시 응답을 재생합니다. Claude API를 붙일 때 키는 저장소 루트의 `.env` 에 둡니다 (`.env.example` 참고).
-- **웹 데모:** `npm run demo` → http://localhost:5200. 기획서 4절의 ① 넣기 → ② 작업(원본 수치 · 보고서 · 카드와 선택지, 에이전트 커서) → ③ 저장 화면을 실제 실행기(`runReport` + `codeDeps`)로 돌립니다. "샘플 넣기"는 합성 수치와 합성 3분기 보고서를 넣고, 내 xlsx·csv와 보고서 마크다운도 넣을 수 있습니다. 앱과 다른 점: 보고서는 HWPX 대신 마크다운(kordoc이 바꾼 모양)을 넣고 결과도 마크다운으로 내려받으며, 원인·전망 후보는 메모가 샘플과 같을 때만 저장해 둔 예시 응답을 재생합니다 (LLM 호출 없음, 화면에 "저장해 둔 예시 응답"으로 표시).
+- **웹 데모:** `npm run demo` → http://localhost:5200 (서버에 올리는 방법은 아래 "웹 데모 배포"). 기획서 4절의 ① 넣기 → ② 작업(원본 수치 · 보고서 · 카드와 선택지, 에이전트 커서) → ③ 저장 화면을 실제 실행기(`runReport` + `codeDeps`)로 돌립니다. "샘플 넣기"는 합성 수치와 합성 3분기 보고서를 넣고, 내 xlsx·csv와 보고서 마크다운도 넣을 수 있습니다. 앱과 다른 점: 보고서는 HWPX 대신 마크다운(kordoc이 바꾼 모양)을 넣고 결과도 마크다운으로 내려받으며, LLM 네 곳은 데모 서버(`npm run demo:server`, 8787)가 키를 들고 대신 부릅니다. 서버가 없거나 키가 없거나 호출 한도를 넘으면 코드 후보만 나오고, 한빛 예시 메모일 때만 저장해 둔 원인·전망 응답을 재생합니다.
+
+## 웹 데모 배포
+
+심사관이 설치 없이 자기 파일을 넣어 볼 수 있게 웹 데모를 개인 서버에 올립니다. 이미지 하나(Node)가 웹 데모 정적 파일과 데모 서버(`server/`)를 함께 냅니다. 데모 서버는 LLM 키를 들고 LLM 네 곳을 대신 부릅니다. 지시문은 서버에만 있고, 브라우저는 자료만 보냅니다(`src/shared/ai-api.ts`).
+
+```bash
+npm run demo:build && npm run demo:server     # http://localhost:8787 (키는 .env.local 의 OPENAI_API_KEY)
+docker build -t deltadoc-demo .               # 이미지 (Dockerfile)
+docker run --rm -p 8080:8080 --env-file .env.local deltadoc-demo
+```
+
+`npm run demo`(5200)로 화면을 고치면서 볼 때는 `npm run demo:server` 를 함께 띄우면 `/api` 가 8787로 이어집니다.
+
+**AI 하루 예산.** 모든 방문자를 합쳐 AI에 **하루(한국 시간) $8**까지만 씁니다. 호출마다 받은 입력·출력 토큰 수에 `config/llm.json`의 단가(gpt-5.5: 100만 토큰당 입력 $5, 출력 $30)를 곱해 쌓고, $8에 닿으면 자정까지 새 실행과 호출을 받지 않습니다. 이미 보낸 호출은 끊지 않아 동시에 돌던 만큼 조금 넘을 수 있습니다. 실행 한 번(누리 기준)이 약 $0.37이라 하루 약 20번입니다. 실행 하나는 호출 80번, 60분까지 씁니다(남용 방지). 예산을 다 썼거나 키가 없으면 AI 없이 코드 후보만으로 끝까지 돕니다. 남은 예산과 자료가 어디로 가는지는 넣기 화면에 보입니다. 사용액은 Docker 볼륨 `deltadoc-demo-data`의 `/data/ai-budget.json`에 남아 배포·재시작해도 이어 셉니다. 바꾸려면 환경 변수 `DEMO_AI_USD_PER_DAY`, `DEMO_AI_CALLS_PER_RUN`, `DEMO_AI_RUN_MINUTES` 를 씁니다. 모델 단가가 바뀌면 `config/llm.json`의 `price`도 고칩니다. OpenAI 대시보드의 프로젝트 예산도 같이 걸어 두면 한 겹 더 막힙니다.
+
+- **CI** (`.github/workflows/ci.yml`): PR과 `dev`·`main` 푸시마다 `npm run check` 와 `npm run demo:build`.
+- **CD** (`.github/workflows/deploy-demo.yml`): `main` 에 머지되면 이미지를 `ghcr.io/ydking0911/deltadoc-demo` 에 올리고, SSH로 서버에 들어가 `deploy/demo-up.sh` 로 `deltadoc-demo` 컨테이너를 바꿉니다. Actions 탭의 **Deploy demo → Run workflow** 로 손으로도 돌립니다.
+
+### 처음 한 번 준비
+
+서버(Docker가 도는 Linux):
+
+1. 배포용 사용자가 `docker` 를 sudo 없이 쓸 수 있게 한다: `sudo usermod -aG docker <사용자>` 뒤 다시 로그인.
+2. 배포용 SSH 키를 만들어 공개 키를 서버의 `~/.ssh/authorized_keys` 에 넣는다. 비밀번호 로그인은 끄는 것이 좋다.
+3. 공유기에서 SSH 포트와 데모 포트(기본 8080)를 서버로 포트포워딩한다. 서버에 `ufw` 가 켜져 있으면 두 포트를 연다.
+4. LLM 키를 서버의 `~/deltadoc-demo.env` 에 둔다. 키는 GitHub을 거치지 않는다. 키나 한도를 바꾸면 컨테이너를 다시 만들어야 반영되므로(`docker restart` 로는 안 된다) Actions에서 Deploy demo를 다시 돌린다.
+
+   ```bash
+   touch ~/deltadoc-demo.env && chmod 600 ~/deltadoc-demo.env && nano ~/deltadoc-demo.env
+   ```
+
+   파일 내용은 `OPENAI_API_KEY=...` 한 줄이다. 예산을 바꾸려면 `DEMO_AI_USD_PER_DAY=8` 같은 줄을 더한다.
+
+GitHub 저장소 **Settings → Secrets and variables → Actions**:
+
+| 종류 | 이름 | 값 |
+|---|---|---|
+| Secret | `DEPLOY_HOST` | 서버의 공인 IP 또는 DDNS 주소 |
+| Secret | `DEPLOY_USER` | 서버 사용자 이름 |
+| Secret | `DEPLOY_SSH_KEY` | 배포용 SSH 개인 키 전체 |
+| Secret | `DEPLOY_KNOWN_HOSTS` | (권장) `ssh-keyscan -p <포트> <호스트>` 출력. 없으면 배포 때 처음 본 키를 믿는다 |
+| Variable | `DEPLOY_SSH_PORT` | (선택) SSH 포트. 기본 22 |
+| Variable | `DEMO_PORT` | (선택) 데모를 열 서버 포트. 기본 8080 |
+| Variable | `DEMO_BIND` | (선택) 데모를 열 주소. 기본 `0.0.0.0`. Cloudflare Tunnel을 쓰면 `127.0.0.1` |
+
+GHCR 로그인은 배포 작업의 일회용 토큰으로 서버에서 잠깐 하고 끝나면 로그아웃하므로, 서버에 GitHub 토큰을 두지 않습니다.
+
+### 도메인 (https://deltadoc.online)
+
+심사관 주소는 **https://deltadoc.online** 입니다. Cloudflare Tunnel이 서버에서 Cloudflare 쪽으로 연결을 열어 두므로, HTTPS가 붙고 집 공인 IP가 드러나지 않으며 공유기에서 데모 포트를 열 필요가 없습니다. 배포용 SSH 포트포워딩은 그대로 둡니다.
+
+1. **도메인을 Cloudflare에 넣는다.** Cloudflare에서 샀으면 이미 들어가 있다. 다른 곳에서 샀으면 Cloudflare 대시보드에서 도메인을 추가(Free 플랜)하고, 알려 주는 네임서버 두 개를 산 곳의 네임서버 설정에 넣는다. Cloudflare에 Active로 뜰 때까지 기다린다(보통 몇 분~몇 시간).
+2. **터널을 만든다.** Cloudflare 대시보드의 Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared, 이름은 `deltadoc-demo`. 설치 안내의 명령에 들어 있는 토큰(`eyJ...`)을 복사한다.
+3. **서버에서 `cloudflared` 를 띄운다.** 토큰은 서버의 파일에만 둔다.
+
+   ```bash
+   touch ~/cloudflared.env && chmod 600 ~/cloudflared.env && nano ~/cloudflared.env
+   ```
+
+   파일 내용은 `TUNNEL_TOKEN=eyJ...` 한 줄이다.
+
+   ```bash
+   docker run -d --name cloudflared --restart unless-stopped --network host --env-file ~/cloudflared.env cloudflare/cloudflared:latest tunnel --no-autoupdate run
+   ```
+
+4. **주소를 잇는다.** 터널의 Public Hostname에 Domain `deltadoc.online`(Subdomain 비움), Service `HTTP` · `localhost:8080` 을 넣는다. `www` 도 쓰려면 Subdomain `www` 로 하나 더 넣는다.
+5. https://deltadoc.online 이 열리고 넣기 화면에 AI 안내가 보이는지 확인한다.
+6. **바깥에서 바로 들어오는 길을 닫는다.** GitHub Variable `DEMO_BIND` 를 `127.0.0.1` 로 두고 Deploy demo를 다시 돌린 뒤, 공유기의 8080 포트포워딩을 지운다. `http://<공인 IP>:8080` 이 더는 열리지 않으면 된다.
+7. Cloudflare의 SSL/TLS → Edge Certificates에서 **Always Use HTTPS** 를 켠다.
+
 
 ## 기술 스택
 
