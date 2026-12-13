@@ -1,5 +1,5 @@
 // 실행 하나를 시작한다. 웹 데모(브라우저)와 앱(메인 프로세스)이 같이 쓴다.
-// 다른 것은 io뿐이다: 파일 읽기, 사본에 쓰기, 다시 읽기, LLM 네 곳(없으면 코드만으로 돈다).
+// 다른 것은 io뿐이다: 파일 읽기, 사본에 쓰기, 다시 읽기, LLM 네 곳과 편집장(없으면 코드만으로 돈다).
 import type { CalcResult } from '../core/calculate.ts'
 import type { Thresholds } from '../core/find-patterns.ts'
 import type { ChangeLine } from '../shared/changes'
@@ -17,6 +17,7 @@ export interface RunIo {
   proposeInterpretations?: CodeDepsInput['proposeInterpretations']
   proposeSources?: CodeDepsInput['proposeSources']
   polish?: CodeDepsInput['polish']
+  proposePlan?: CodeDepsInput['proposePlan']
   aliases: string[][]
   thresholds: Thresholds
 }
@@ -37,6 +38,7 @@ export function startRun(io: RunIo, on: RunCallbacks): RunHandle {
     proposeInterpretations: io.proposeInterpretations,
     proposeSources: io.proposeSources,
     polish: io.polish,
+    proposePlan: io.proposePlan,
     onDropped: on.dropped,
   })
   const run = {

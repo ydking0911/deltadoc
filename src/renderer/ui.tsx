@@ -4,6 +4,7 @@ import type { AgentName } from '../shared/agent-events'
 
 /** 에이전트의 색과 이름. '나'는 사용자다 */
 export const AGENTS: Record<AgentName | 'me', { color: string; name: string }> = {
+  editor: { color: '#b48cff', name: '편집장' },
   find: { color: '#5b9dff', name: '수치 찾기' },
   calc: { color: '#2dd4a7', name: '계산' },
   review: { color: '#ff8a4c', name: '검수' },
