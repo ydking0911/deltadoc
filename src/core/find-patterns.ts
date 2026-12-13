@@ -37,6 +37,8 @@ export interface PatternInput {
   period?: Period
   /** 지난 분기 보고서 문장에 나온 항목(수치 파일 이름). 급변이 아니어도 전분기 대비 카드를 낸다. 안 내면 그 문장에 지난 값이 남는다 */
   mentioned?: string[]
+  /** 수치 파일에만 있고 지난 보고서에 짝이 없는 항목. 급변이 아니어도 전분기 대비 카드를 내서 다룰지 묻는다 */
+  fresh?: string[]
 }
 
 export type Period = '분기' | '년'
@@ -51,7 +53,7 @@ const FIRST = Number.MAX_SAFE_INTEGER // 부호 전환은 기준값이 없으므
 const LAST = 0 // 변동 없음은 넘은 것이 아니므로 맨 뒤
 
 export function findPatterns(input: PatternInput, t: Thresholds): Card[] {
-  const found = input.items.filter((s) => !s.extra).flatMap((s) => itemPatterns(s, t, input.period ?? '분기', input.mentioned?.includes(s.item) ?? false))
+  const found = input.items.filter((s) => !s.extra).flatMap((s) => itemPatterns(s, t, input.period ?? '분기', input.mentioned?.includes(s.item) ? '지난 보고서에 이 항목 문장이 있음' : input.fresh?.includes(s.item) ? '지난 보고서에 없는 항목' : undefined))
   const margin = input.margin && marginPattern(input.items, input.margin, t)
   if (margin) found.push(margin)
   // 지난 보고서에 문장이 있는 항목의 카드를 먼저 묻는다. 고르지 않으면 그 문단에 지난 값이 남아 검수에서 멈추기 때문이다.
@@ -60,7 +62,8 @@ export function findPatterns(input: PatternInput, t: Thresholds): Card[] {
   return found.sort((a, b) => inReport(b) - inReport(a) || b.score - a.score).map((f) => f.card)
 }
 
-function itemPatterns(s: ItemSeries, t: Thresholds, period: Period, mentioned: boolean): Found[] {
+/** why: 급변이 아니어도 전분기 대비 카드를 내는 이유(지난 보고서에 문장이 있음, 지난 보고서에 없는 항목). 없으면 내지 않는다 */
+function itemPatterns(s: ItemSeries, t: Thresholds, period: Period, why?: string): Found[] {
   const out: Found[] = []
   const q = s.periods
   const before = q.at(-2)
@@ -88,10 +91,10 @@ function itemPatterns(s: ItemSeries, t: Thresholds, period: Period, mentioned: b
           { pattern: 'flat', item: s.item, unit: s.unit, before, after },
           [...values(s.item, before, after), calcId('rate', s.item, span(before, after))]),
       )
-    } else if (r !== null && mentioned) {
+    } else if (r !== null && why) {
       out.push(
         found(LAST, `qoq:${s.item}`, `${s.item} ${prev(period)} 대비 ${change(s, before, after, r)}`,
-          [formula(before, after, r), '기준: 지난 보고서에 이 항목 문장이 있음'],
+          [formula(before, after, r), `기준: ${why}`],
           { pattern: 'qoq', item: s.item, unit: s.unit, before, after },
           [...values(s.item, before, after), calcId('rate', s.item, span(before, after))]),
       )

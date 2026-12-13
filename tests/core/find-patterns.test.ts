@@ -26,6 +26,11 @@ describe('findPatterns', () => {
     expect(ids([item('매출', [100, 109.9])])).toEqual([])
   })
 
+  it('지난 보고서에 없는 항목은 기준 미만이어도 전분기 대비 카드를 낸다', () => {
+    const cards = findPatterns({ items: [item('매출', [100, 105])], fresh: ['매출'] }, thresholds)
+    expect(cards.map((c) => [c.id, c.evidence.at(-1)])).toEqual([['qoq:매출', '기준: 지난 보고서에 없는 항목']])
+  })
+
   it('증감률이 1% 미만이면 변동 없음', () => {
     expect(ids([item('영업비용', [1000, 1009])])).toEqual(['flat:영업비용'])
     expect(ids([item('영업비용', [1000, 1010])])).toEqual([])

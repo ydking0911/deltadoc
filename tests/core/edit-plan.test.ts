@@ -50,4 +50,10 @@ describe('checkPlan', () => {
     expect(plan.skipped.map((s) => s.cardId)).toEqual(['yoy:매출', 'qoq:법인세비용', 'streak:구독'])
     expect(dropped).toEqual([{ label: '기타비용', reason: '편집장이 뺐지만 지난 보고서에 문장이 있어 다시 넣음' }])
   })
+
+  it('지난 보고서에 없는 항목도 다시 넣어 다룰지 묻는다', () => {
+    const { plan, dropped } = checkPlan({ stories: [{ title: '매출', cardIds: ['qoq:매출'], reason: '' }], skipped: [], requests: [] }, cards, ['매출'], ['법인세비용'])
+    expect(plan.stories.at(-1)).toEqual({ title: '법인세비용', cardIds: ['qoq:법인세비용'], reason: '지난 보고서에 없는 항목이라 다룰지 묻는다 (코드 규칙)' })
+    expect(dropped).toEqual([{ label: '법인세비용', reason: '편집장이 뺐지만 지난 보고서에 없는 항목이라 다시 넣음' }])
+  })
 })
