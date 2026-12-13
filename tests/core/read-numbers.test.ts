@@ -38,6 +38,13 @@ describe('readNumbers', () => {
     expect(input.items.find((s) => s.item === '기타비용')!.periods.map((p) => p.value)).toEqual([1000, 2000, 800, 18000, 900, 1000, 2000, 1000])
   })
 
+  it('가운데 기간이 빈 행도 읽는다: 빈 기간만 빼고 노트에 남긴다. 마지막 두 기간이 비면 뺀다', () => {
+    const csv = ['항목,4Q23,1Q24,2Q24,3Q24', '매출,90,100,110,120', '마케팅비,9,,8,7', '신사업,1,2,3,'].join('\n')
+    const { input, notes } = readNumbers(csvCells(csv, 'q.csv'), rules)
+    expect(input.items.map((s) => `${s.item} ${s.periods.length}`)).toEqual(['매출 4', '마케팅비 3'])
+    expect(notes.some((n) => n.includes('마케팅비') && n.includes('빈 기간'))).toBe(true)
+  })
+
   it('연간 CSV(내림차순 연도, 단위 열, 구분 행, 비율 행): 금액 행만 오름차순 연도로 읽는다', () => {
     const csv = ['구분,2025,2024,2023,단위', '손익계산서,,,,백만원', '매출액,"1,200",1000,900,백만원', '영업이익,120,100,95,백만원', '부채비율,80.1,79.0,78.5,%'].join('\n')
     const { input, notes } = readNumbers(csvCells(csv, '요약.csv'), rules)

@@ -4,6 +4,9 @@ import type { CalcResult } from '../core/calculate'
 import { numberParagraphs } from '../core/find-sources'
 import { blocks } from '../core/report-lines'
 import type { ChangeLine } from '../shared/changes'
+import type { ChartSpec } from '../shared/charts'
+import { ChartView } from './charts/ChartView'
+import { DARK } from './charts/to-echarts'
 import type { SourceRef } from '../shared/sources'
 
 interface Props {
@@ -18,6 +21,30 @@ interface Props {
 }
 
 const cells = (row: string) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+const isRule = (row: string) => /^\|[\s:|-]+\|$/.test(row.trim())
+
+/** 넣은 그래프(```chart 블록)나 표. 고칠 칸이 없는 새 블록이다 */
+function ViewBlock({ text }: { text: string }) {
+  if (text.startsWith('```chart')) {
+    const spec = JSON.parse(text.replace(/^```chart\n|\n```$/g, '')) as ChartSpec
+    return (
+      <figure className="doc-chart">
+        <figcaption>{spec.title}</figcaption>
+        <ChartView spec={spec} height={spec.kind === 'bar-line' ? 260 : 220} palette={DARK} />
+      </figure>
+    )
+  }
+  return (
+    <table>
+      <tbody>
+        {text.split('\n').filter((r) => !isRule(r)).map((row, ri) => (
+          <tr key={ri}>{cells(row).map((c, ci) => <td key={ci}>{c}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+const isView = (text: string) => text.startsWith('```chart') || text.startsWith('|')
 
 export function ReportDoc({ markdown, lines, memo = '', pending, checked = false, calc = [], focus = [], onFocus }: Props) {
   const at = new Map(lines.map((l) => [l.location, l]))
@@ -38,11 +65,13 @@ export function ReportDoc({ markdown, lines, memo = '', pending, checked = false
           const heading = b.startsWith('# ') ? 'h1' : b.startsWith('#') ? 'h2' : ''
           return (
             <div key={bi}>
-              {b.startsWith('|') ? (
+              {b.startsWith('```chart') ? (
+                <ViewBlock text={b} />
+              ) : b.startsWith('|') ? (
                 <table>
                   <tbody>
                     {b.split('\n').map((row, ri) =>
-                      /^\|[\s:|-]+\|$/.test(row.trim()) ? null : (
+                      isRule(row) ? null : (
                         <tr key={ri}>
                           {cells(row).map((cell, ci) => {
                             const l = `${loc}:r${ri}:c${ci}`
@@ -64,12 +93,18 @@ export function ReportDoc({ markdown, lines, memo = '', pending, checked = false
                   {mark(loc)}
                 </p>
               )}
-              {added.map((l) => (
-                <p key={l.location} data-cursor={`report:${l.location}`} className={cls(l.location)}>
-                  {l.after}
-                  {mark(l.location)}
-                </p>
-              ))}
+              {added.map((l) =>
+                isView(l.after) ? (
+                  <div key={l.location} data-cursor={`report:${l.location}`} className={cls(l.location, 'doc-view')}>
+                    <ViewBlock text={l.after} />
+                  </div>
+                ) : (
+                  <p key={l.location} data-cursor={`report:${l.location}`} className={cls(l.location)}>
+                    {l.after}
+                    {mark(l.location)}
+                  </p>
+                ),
+              )}
             </div>
           )
         })}

@@ -2,7 +2,7 @@
 // 결과마다 ID와 원본 위치가 붙는다. LLM 해석 후보는 이 ID를 근거로 대고, 검수는 문장의 숫자를 이 목록과 대조한다.
 import type { ChartPoint } from '../shared/charts'
 import type { SourceRef } from '../shared/sources'
-import { calcId, rate, streak, type ItemSeries } from './find-patterns.ts'
+import { calcId, marginProfits, rate, streak, type ItemSeries } from './find-patterns.ts'
 import type { InterpretInput } from './interpret.ts'
 
 export type CalcKind = 'value' | 'change' | 'rate' | 'margin' | 'margin-pp' | 'streak' | 'contribution' | 'share' | 'mix'
@@ -46,23 +46,23 @@ export function calculate(input: InterpretInput): CalcResult[] {
   }
 
   const byName = new Map(input.items.map((s) => [s.item, s]))
-  if (input.margin) {
-    const rev = byName.get(input.margin.revenue)
-    const op = byName.get(input.margin.profit)
-    if (rev && op && rev.periods.length === op.periods.length && rev.periods.every((p) => p.value !== 0)) {
-      const m = rev.periods.map((r, i): ChartPoint => {
-        const o = op.periods[i]!
-        return { label: r.label, value: (o.value / r.value) * 100, sources: [...o.sources, ...r.sources] }
-      })
-      const name = `${op.item}률`
-      for (const p of m) add('margin', name, p.label, p.value, '%', [p])
-      for (const pair of [...consecutive(m), ...sameQuarter(m)]) add('margin-pp', name, span(pair), pair[1].value - pair[0].value, '%p', pair)
-      // 연간 이익률 (4분기 보고서의 연간 열)
-      if (rev.yoy && op.yoy && rev.yoy.before.value !== 0 && rev.yoy.after.value !== 0) {
-        const y = ([[rev.yoy.before, op.yoy.before], [rev.yoy.after, op.yoy.after]] as const).map(([r, o]): ChartPoint => ({ label: r.label, value: (o.value / r.value) * 100, sources: [...o.sources, ...r.sources] }))
-        for (const p of y) add('margin', name, p.label, p.value, '%', [p])
-        add('margin-pp', name, span([y[0]!, y[1]!]), y[1]!.value - y[0]!.value, '%p', y)
-      }
+  const rev = input.margin && byName.get(input.margin.revenue)
+  for (const profit of rev ? marginProfits(input) : []) {
+    const op = byName.get(profit)
+    if (!op) continue
+    // 기간 이름으로 맞춘다. 빈 기간이 있는 행(read-numbers)은 두 항목 모두 값이 있는 기간만 본다
+    const m = rev!.periods.flatMap((r): ChartPoint[] => {
+      const o = op.periods.find((x) => x.label === r.label)
+      return o && r.value !== 0 ? [{ label: r.label, value: (o.value / r.value) * 100, sources: [...o.sources, ...r.sources] }] : []
+    })
+    const name = `${op.item}률`
+    for (const p of m) add('margin', name, p.label, p.value, '%', [p])
+    for (const pair of [...consecutive(m), ...sameQuarter(m)]) add('margin-pp', name, span(pair), pair[1].value - pair[0].value, '%p', pair)
+    // 연간 이익률 (4분기 보고서의 연간 열)
+    if (rev!.yoy && op.yoy && rev!.yoy.before.value !== 0 && rev!.yoy.after.value !== 0) {
+      const y = ([[rev!.yoy.before, op.yoy.before], [rev!.yoy.after, op.yoy.after]] as const).map(([r, o]): ChartPoint => ({ label: r.label, value: (o.value / r.value) * 100, sources: [...o.sources, ...r.sources] }))
+      for (const p of y) add('margin', name, p.label, p.value, '%', [p])
+      add('margin-pp', name, span([y[0]!, y[1]!]), y[1]!.value - y[0]!.value, '%p', y)
     }
   }
 

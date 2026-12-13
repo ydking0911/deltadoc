@@ -113,6 +113,7 @@ export function registerReportIpc(): void {
         read: async () => ({ numbers: numbers.read.input, report: report.markdown, memo }),
         patch: async (markdown) => (session.output = await writeCopy(report, markdown)),
         reread: async (file) => (await loadReport(file)).markdown,
+        views: !report.hwpx, // HWPX에는 그래프·표 블록을 넣지 못한다
         ...llm,
         aliases: aliasesJson.groups,
         thresholds,

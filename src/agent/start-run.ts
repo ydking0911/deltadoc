@@ -13,6 +13,7 @@ export interface RunIo {
   /** 고친 마크다운을 사본에 쓰고 결과 파일 경로(또는 이름)를 돌려준다 */
   patch(markdown: string): Promise<string>
   reread: CodeDepsInput['reread']
+  views?: CodeDepsInput['views']
   proposePairs?: CodeDepsInput['proposePairs']
   proposeInterpretations?: CodeDepsInput['proposeInterpretations']
   proposeSources?: CodeDepsInput['proposeSources']
@@ -34,6 +35,7 @@ export function startRun(io: RunIo, on: RunCallbacks): RunHandle {
     ask: (r) => broker.ask(r),
     patch: (md) => ((markdown = md), io.patch(md)),
     reread: io.reread,
+    views: io.views,
     proposePairs: io.proposePairs,
     proposeInterpretations: io.proposeInterpretations,
     proposeSources: io.proposeSources,

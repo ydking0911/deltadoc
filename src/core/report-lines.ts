@@ -82,7 +82,11 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
     const spansX = [...spans, ...(addYear ? [undefined, undefined, years] : [])]
     const placesX = [...places, undefined, undefined, places[yoyCol]]
     const plusX = [...plus, true, true, plus[yoyCol] ?? true]
-    const template = (r: string[], c: number) => (c < n ? (r[c] ?? '') : c < n + 2 ? (r[shifted.at(-1)!] ?? '') : (r[yoyCol] ?? ''))
+    // 새 값의 모양(소수 자리, 부호, 단위 글자)은 그 자리의 지난 칸을 따른다. 지난 칸이 "-"처럼 숫자가 없으면 같은 행의 다른 기간 칸을 따른다
+    const template = (r: string[], c: number) => {
+      const t = c < n ? (r[c] ?? '') : c < n + 2 ? (r[shifted.at(-1)!] ?? '') : (r[yoyCol] ?? '')
+      return /\d/.test(t) ? t : (shifted.map((k) => r[k] ?? '').find((x) => /\d/.test(x)) ?? t)
+    }
 
     head.forEach((h, c) => {
       if (!next[c]) return
@@ -119,6 +123,8 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
         const suffix = v && v.unit.startsWith('%') ? (old.match(/%\w*$/)?.[0] ?? v.unit) : ''
         const d = v && v.kind === 'rate' && placesX[c] !== undefined ? (placesX[c] === 0 && Math.abs(v.value) < 1 ? 1 : placesX[c]) : undefined
         if (v) out.push(line(`b${bi}:r${ri}:c${c}`, cell, format(v.value, old, suffix, paren, d, plusX[c]), [v.id]))
+        // 민 열의 그 기간 값이 수치 파일에 없다(빈 칸). 지난 기간 값을 남기지 않고 비운다
+        else if (nextX[c] !== undefined && cell !== '') out.push(line(`b${bi}:r${ri}:c${c}`, cell, '', []))
         else if (id?.startsWith('rate:')) {
           // 증감률이 없다(부호가 바뀜, 지난 값 0). 지난 증감률을 남기지 않는다
           const flip = b0 && b1 && Math.sign(b0.value) * Math.sign(b1.value) < 0
@@ -150,7 +156,7 @@ export function tableLines(markdown: string, calc: CalcResult[], pairs: ItemPair
 }
 
 /** 한 줄 수치의 증감률 자리: "+11% YoY", "-0.9%pt QoQ", "흑자전환 YoY" */
-const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:전환|지속))(\s*)(YoY|QoQ)/g
+export const FIGURE = /([+\-−]?\d[\d,]*(?:\.\d+)?%(?:pt|p)?|(?:흑자|적자)\s?(?:전환|지속))(\s*)(YoY|QoQ)/g
 
 /**
  * 한 줄 수치 갱신 줄. 표처럼 사용자 선택 없이 들어간다 (숫자만 바뀌고 틀은 지난 보고서 그대로).

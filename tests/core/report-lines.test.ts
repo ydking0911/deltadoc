@@ -186,3 +186,27 @@ describe('지난해 같은 분기 값이 없을 때 (카카오처럼 한 해 분
     expect(bulletLines(md, c, ps, periods).cleared).toMatchObject([{ location: 'b2:l0', after: '' }])
   })
 })
+
+describe('실제 IR 모양 (카카오에서 찾은 것)', () => {
+  const md = ['| (단위: 십억원) | 1Q | 2Q | 3Q | YoY | QoQ |', '| --- | --- | --- | --- | --- | --- |', '| 매출 | 100 | 110 | 120 | 20% | 9% |', '| 당기순이익 | 5 | 6 | 7 | 40% | 17% |', '| 당기순이익률 | 5.0% | 5.5% | 5.8% | 0.8%p | 0.4%p |', '| 마케팅비 | 9 | 8 | 7 | -22% | -13% |', '', '광고 3Q24 +9% YoY, +10% QoQ'].join('\n')
+
+  it('한 줄 수치("광고 3Q24 +9% YoY")의 항목 이름을 읽는다', () => {
+    expect(reportItemsFromMarkdown(md)).toContain('광고')
+  })
+
+  it('영업이익이 아닌 이익 항목도 이익률을 계산하고, 수치 파일에 없는 기간의 칸은 지난 값을 남기지 않고 비운다', () => {
+    const real: InterpretInput = {
+      // 마케팅비는 2Q 값이 없다 (read-numbers 가 빈 기간을 빼고 읽은 모양)
+      items: [item('매출', [100, 110, 120, 125]), item('영업이익', [10, 11, 12, 13], { profit: true }), item('당기순이익', [5, 6, 7, 10], { profit: true }), { ...item('마케팅비', [9, 7, 6]), periods: item('마케팅비', [9, 7, 6]).periods.map((p, i) => ({ ...p, label: ['1Q', '3Q', '4Q'][i]! })) }],
+      margin: { revenue: '매출', profit: '영업이익' },
+    }
+    real.items.forEach((s) => s.periods.forEach((p, i) => s.item !== '마케팅비' && (p.label = `${i + 1}Q`)))
+    const c = calculate(real)
+    expect(c.find((x) => x.id === 'margin:당기순이익률:4Q')?.value).toBeCloseTo(8)
+    const p = matchItems(numberNames(real), reportItemsFromMarkdown(md)).pairs
+    const lines = tableLines(md, c, p, ['1Q', '2Q', '3Q', '4Q'])
+    const out = applyLines(md, lines)
+    expect(out).toContain('| 당기순이익률 | 5.5% | 5.8% | 8.0% |')
+    expect(out).toContain('| 마케팅비 |  | 7 | 6 |')
+  })
+})

@@ -14,11 +14,16 @@ const fixture = (name: string) => readFileSync(path.resolve(import.meta.dirname,
 const q3 = `${fixture('q3-report.source.md').replace(/^\|(---\|)+$/m, (s) => s.replaceAll('---', ' --- '))}\n끝.\n`
 const { input } = await hanbit()
 
-/** include할 카드 ID와 표현(A/B). 나머지는 빼고, 해석·원인·전망은 비운다 */
+/** 쓸 카드 ID와 표현(A/B). 나머지는 빼고, 문장만, 해석·원인·전망은 비운다 */
 const answers = (pick: Record<string, 'A' | 'B'>) => (r: ChoiceRequest): ChoiceAnswer => {
-  if (r.kind === 'include') return { requestId: r.id, pick: r.card.id in pick ? 'yes' : 'no' }
+  if (r.kind === 'data') return { requestId: r.id, picks: r.cards.map((c) => c.id).filter((id) => id in pick) }
+  if (r.kind === 'view') return { requestId: r.id, pick: 'text' }
   if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
-  if (r.kind === 'wording') return { requestId: r.id, pick: `${r.cardId}/${pick[r.cardId]}` }
+  // 고른 카드들의 표현이 모두 맞는 후보 중 가장 많이 합친 것
+  if (r.kind === 'wording') {
+    const fits = r.options.filter((o) => o.id.split('+').every((part) => pick[part.slice(0, part.lastIndexOf('/'))] === part.slice(part.lastIndexOf('/') + 1)))
+    return { requestId: r.id, pick: fits.sort((a, b) => b.id.split('+').length - a.id.split('+').length)[0]!.id }
+  }
   return { requestId: r.id, skip: true }
 }
 
@@ -46,6 +51,15 @@ describe('codeDeps (LLM 없이)', () => {
     expect(output).toBe('out.hwpx')
     expect(blocks(saved)).toEqual(blocks(fixture('q4-report.edited.md')))
     expect(events.filter((e) => e.type === 'card')).toHaveLength(20) // 정답 19개 + 지난 보고서에 문장이 있는 영업수익
+  })
+
+  it('추이 그래프를 고르면 문단 바로 뒤에 chart 블록으로 들어가고 검수·확인을 통과한다', async () => {
+    const pick = answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })
+    const { output, saved } = await run({}, q3, {}, (r) => (r.kind === 'view' && r.cardIds[0] === 'qoq:영업이익' ? { requestId: r.id, pick: 'trend:영업이익' } : pick(r)))
+    expect(output).toBe('out.hwpx')
+    const bs = blocks(saved)
+    const at = bs.findIndex((b) => b.startsWith('영업이익은 전분기 대비 38.2%'))
+    expect(bs[at + 1]).toMatch(/^```chart\n\{"kind":"line","title":"영업이익"/)
   })
 
   it('이익률 카드도 고르면 영업이익 문단에 이어 쓴다', async () => {
