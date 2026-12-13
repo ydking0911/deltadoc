@@ -38,11 +38,15 @@ const DOING: Partial<Record<StepName, string>> = {
   verify: '저장한 결과를 다시 읽어 대조하고 있습니다',
 }
 
-type Answer = { pick: string } | { picks: string[] } | { write: string } | { skip: true }
+type Answer = { pick: string } | { picks: string[] } | { write: string } | { skip: true } | { place: { cardId: string; location: string }[] }
 
 interface State {
   step: StepName
   cursors: Partial<Record<AgentName | 'me', string>> // 'panel:target'
+  /** 지금 할 일이 배정된 에이전트. 커서는 이 에이전트만 보인다 (단계의 담당 + 그 단계에서 움직인 에이전트) */
+  active: AgentName[]
+  /** 이 앞 블록까지 채웠다 */
+  upTo: number
   last: string // 에이전트 커서가 마지막으로 간 곳. 패널을 따라 넘긴다
   visited: Record<string, AgentName> // 'table:영업이익' → 마지막으로 본 에이전트
   cards: Card[]
@@ -52,22 +56,29 @@ interface State {
   problems: { attempt: number; problems: string[] }[]
   plan: EditPlan | null
 }
-const init: State = { step: 'read', cursors: {}, last: '', visited: {}, cards: [], decided: {}, request: null, approved: [], problems: [], plan: null }
+const init: State = { step: 'read', active: ['find'], upTo: 0, cursors: {}, last: '', visited: {}, cards: [], decided: {}, request: null, approved: [], problems: [], plan: null }
 
 function reduce(s: State, e: AgentEvent | { type: 'approved'; lines: ChangeLine[] } | { type: 'answered'; decided?: Record<string, boolean> }): State {
   switch (e.type) {
-    case 'step':
-      return { ...s, step: e.step }
+    case 'step': {
+      // 단계가 바뀌면 그 단계 담당만 남긴다. 고르기는 사람 차례라 에이전트 커서가 없다
+      const owner = STEP_AGENT[e.step]
+      return { ...s, step: e.step, active: owner === 'me' ? [] : [owner] }
+    }
     case 'cursor': {
       const key = `${e.where.panel}:${e.where.target ?? ''}`
-      return { ...s, last: key, cursors: { ...s.cursors, [e.agent]: key }, visited: { ...s.visited, [key]: e.agent } }
+      return { ...s, last: key, active: s.active.includes(e.agent) ? s.active : [...s.active, e.agent], cursors: { ...s.cursors, [e.agent]: key }, visited: { ...s.visited, [key]: e.agent } }
+    }
+    case 'fill': {
+      const key = e.target ? `report:${e.target}` : s.cursors[e.agent] ?? ''
+      return { ...s, upTo: Math.max(s.upTo, e.upTo), approved: e.lines ? [...s.approved, ...e.lines] : s.approved, last: key || s.last, active: s.active.includes(e.agent) ? s.active : [...s.active, e.agent], cursors: { ...s.cursors, [e.agent]: key } }
     }
     case 'plan':
       return { ...s, plan: e.plan }
     case 'card':
       return { ...s, cards: [...s.cards, e.card] }
     case 'wait':
-      return { ...s, request: e.request, cursors: { ...s.cursors, me: 'side:question' } }
+      return { ...s, request: e.request, active: [] } // 사람이 고르는 동안 에이전트는 쉰다. 사람은 자기 마우스가 있어 '나' 커서는 두지 않는다
     case 'answered':
       return { ...s, request: null, decided: { ...s.decided, ...e.decided } }
     case 'approved':
@@ -83,6 +94,13 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
   const [s, dispatch] = useReducer(reduce, init)
   const [calc, setCalc] = useState<{ calc: CalcResult[]; table: ChangeLine[] } | null>(null)
   const [focus, setFocus] = useState<SourceRef[]>([])
+  // 데이터를 놓은 자리 (카드 ID → 자리). 자리 목록은 place 질문이 준다
+  const [placed, setPlaced] = useState<Record<string, string>>({})
+  const [slots, setSlots] = useState<Extract<ChoiceRequest, { kind: 'place' }>['slots']>([])
+  useEffect(() => {
+    if (s.request?.kind === 'place') setSlots(s.request.slots)
+  }, [s.request])
+  const onPlace = useCallback((cardId: string, location: string | null) => setPlaced(({ [cardId]: _, ...rest }) => (location ? { ...rest, [cardId]: location } : rest)), [])
   const run = useRef<RunHandle | null>(null)
 
   useEffect(() => {
@@ -100,10 +118,14 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
     })
     run.current = handle
     // 이벤트를 조금씩 꺼내 커서가 움직이는 것이 보이게 한다. 실행기는 사용자 답을 기다리는 동안 멈춰 있다
+    // 쪽을 채우는 fill 이벤트는 블록마다 잠깐 멈춰, 한 블록씩 채워지는 것이 보이게 한다
+    let holdUntil = 0
     const timer = setInterval(() => {
+      if (Date.now() < holdUntil) return
       const e = queue.shift()
       if (!e) return
       dispatch(e)
+      if (e.type === 'fill') holdUntil = Date.now() + FILL_MS
       if (e.type === 'done' || e.type === 'error') {
         clearInterval(timer)
         const seconds = Math.round((Date.now() - started) / 1000)
@@ -133,9 +155,35 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
     if (s.last) document.querySelector(`[data-cursor="${CSS.escape(s.last)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [s.last])
 
+  // 보고서는 빈 양식에서 시작한다. 실행기가 쪽마다 채우는 fill 이벤트의 upTo 앞 블록과, 고른 줄이 들어간 블록만 보인다
+  const blockOf = (loc: string) => Number(/^b(\d+)/.exec(loc)?.[1] ?? -1)
+
+  // 커서 위치를 재는 효과가 그릴 때마다 돌지 않게 같은 객체를 쓴다
+  const working = useMemo(() => Object.fromEntries(Object.entries(s.cursors).filter(([a]) => s.active.includes(a as AgentName))), [s.cursors, s.active])
   const pending = s.request?.kind === 'apply' ? s.request.lines : []
   const pendingAt = useMemo(() => new Set(pending.map((l) => l.location)), [s.request]) // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = mergeLines([...(calc?.table ?? []), ...s.approved, ...pending])
+  // 채우는 블록을 따라 보고서를 굴린다
+  useEffect(() => {
+    const b = `report:b${s.upTo - 1}`
+    if (s.upTo) (document.querySelector(`[data-cursor="${b}"]`) ?? document.querySelector(`[data-cursor^="${b}:"]`))?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [s.upTo])
+  // 빈 칸을 묻거나 반영을 물을 때 보고서를 그 자리로 굴린다. 칸(b5:r1:c1)이 없으면 그 블록(b5)으로
+  useEffect(() => {
+    const r = s.request
+    const loc = r?.kind === 'fill' || r?.kind === 'view' ? r.location : r?.kind === 'apply' ? r.lines[0]?.location : undefined
+    if (!loc) return
+    const el = document.querySelector(`[data-cursor="report:${CSS.escape(loc)}"]`) ?? document.querySelector(`[data-cursor="report:${/^b\d+/.exec(loc)?.[0]}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [s.request])
+  const placedAt: Record<string, string[]> = {}
+  for (const [id, loc] of Object.entries(placed)) (placedAt[loc] ??= []).push(id)
+  const placing = s.request?.kind === 'place'
+  // 놓는 중에는 모든 자리를, 놓은 뒤에는 아직 채우지 않은 자리만 "들어갈 자리"로 보인다
+  const drops = s.step !== 'choose' ? [] : slots
+    .filter((d) => placing || (placedAt[d.location] && !s.approved.some((l) => l.location === d.location)))
+    .map((d) => ({ ...d, open: placing, cards: (placedAt[d.location] ?? []).map((id) => ({ id, title: s.cards.find((c) => c.id === id)?.title ?? id })) }))
+  const shown = mergeLines([...(calc?.table ?? []).filter((l) => blockOf(l.location) < s.upTo && !(l.location in placedAt)), ...s.approved, ...pending])
+  const chosenAt = new Set([...s.approved, ...pending].map((l) => blockOf(l.location)))
   const checked = ORDER.indexOf(s.step) >= ORDER.indexOf('patch')
   const askedIds = !s.request ? [] : s.request.kind === 'data' ? s.request.cards.map((c) => c.id) : s.request.kind === 'view' ? s.request.cardIds : 'cardId' in s.request ? [s.request.cardId] : []
   const asked = askedIds[0]
@@ -172,7 +220,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
               {pending.length > 0 && <span className="tag" style={tint('var(--preview)')}>미리보기 {pending.length}</span>}
             </div>
             <div className="panel-body" data-panel="report">
-              <ReportDoc markdown={loaded.report} memo={loaded.memo} lines={shown} pending={pendingAt} checked={checked} calc={calc?.calc} focus={focus} onFocus={setFocus} />
+              <ReportDoc markdown={loaded.report} memo={loaded.memo} lines={shown} pending={pendingAt} checked={checked} calc={calc?.calc} focus={focus} onFocus={setFocus} blank={(bi) => bi >= s.upTo && !chosenAt.has(bi)} drops={drops} onDrop={(loc, id) => onPlace(id, loc)} onLift={(id) => placing && onPlace(id, null)} />
             </div>
           </section>
           <section className="panel">
@@ -182,7 +230,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
             </div>
             <div className="panel-body side-body" data-panel="side">
               {s.request ? (
-                <Question request={s.request} card={s.cards[askedAt]} index={askedAt} total={s.cards.length} onAnswer={answer} onFocus={setFocus} />
+                <Question request={s.request} card={s.cards[askedAt]} index={askedAt} total={s.cards.length} onAnswer={answer} onFocus={setFocus} placed={placed} onPlace={onPlace} />
               ) : (
                 <div className="status">
                   <i className="spinner" style={tint(AGENTS[STEP_AGENT[s.step]].color)} />
@@ -228,7 +276,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
             </div>
           </section>
         </div>
-        <Cursors cursors={s.cursors} />
+        <Cursors cursors={working} />
       </div>
     </Shell>
   )
@@ -261,17 +309,24 @@ function Pipeline({ step }: { step: StepName }) {
 }
 
 const FLOW: ChoiceRequest['kind'][] = ['data', 'view', 'wording', 'interpretation', 'cause', 'outlook', 'apply']
-const FLOW_NAME: Record<ChoiceRequest['kind'], string> = { data: '데이터', view: '보여주기', wording: '문장', interpretation: '해석', cause: '원인', outlook: '전망', apply: '반영', fill: '빈 칸' }
+const FLOW_NAME: Record<ChoiceRequest['kind'], string> = { data: '데이터', view: '보여주기', wording: '문장', interpretation: '해석', cause: '원인', outlook: '전망', apply: '반영', fill: '빈 칸', place: '자리' }
+/** 블록 하나를 채우고 다음 블록으로 가기까지 (ms) */
+const FILL_MS = 260
+const FILL = {
+  cell: { ask: '수치 파일에 이 칸의 값이 없습니다. 값을 적어 주세요.', none: '모르면 비워 두세요.', write: '값 (숫자)' },
+  text: { ask: '이 칸에 들어갈 이번 분기 설명을 골라 주세요.', none: '후보가 없습니다. 직접 적거나 비워 두세요.', write: '설명 직접 쓰기' },
+  date: { ask: '이번 보고서의 발표일을 적어 주세요.', none: '모르면 비워 두세요.', write: '예: 2024. 11. 7' },
+}
 const KIND: Record<string, { q: string; skip?: string; write: string }> = {
   wording: { q: '문장을 넣는다면 어떻게 쓸까요?', skip: '문장 넣지 않기', write: '직접 쓰기' },
   interpretation: { q: '해석을 붙일까요?', skip: '붙이지 않기', write: '직접 쓰기' },
   cause: { q: '원인을 쓸까요?', skip: '비워 두기', write: '직접 쓰기' },
   outlook: { q: '전망·계획을 쓸까요?', skip: '비워 두기', write: '직접 쓰기' },
-  fill: { q: '수치 파일에 값이 없는 칸입니다. 값을 적을까요?', skip: '비워 두기', write: '값 (숫자)' },
+  fill: { q: '', skip: '비워 두기', write: '' },
 }
 
 /** 지금 묻는 것 하나. 숫자 키로 후보를 고르고, Enter는 넣기·반영, Esc는 빼기·비워 두기·다시 고르기다 */
-function Question({ request: r, card, index, total, onAnswer, onFocus }: { request: ChoiceRequest; card?: Card; index: number; total: number; onAnswer: (a: Answer) => void; onFocus: (s: SourceRef[]) => void }) {
+function Question({ request: r, card, index, total, onAnswer, onFocus, placed, onPlace }: { request: ChoiceRequest; card?: Card; index: number; total: number; onAnswer: (a: Answer) => void; onFocus: (s: SourceRef[]) => void; placed: Record<string, string>; onPlace: (cardId: string, location: string | null) => void }) {
   const [text, setText] = useState('')
   useEffect(() => {
     setText('')
@@ -279,9 +334,9 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
   }, [r.id])
   const yesNo = r.kind === 'apply'
   const blocked = r.kind === 'apply' && r.problems.length > 0
-  const options: Option[] = r.kind === 'data' || r.kind === 'apply' ? [] : r.kind === 'fill' ? (r.options ?? []) : r.options
+  const options: Option[] = r.kind === 'data' || r.kind === 'apply' || r.kind === 'place' ? [] : r.kind === 'fill' ? (r.options ?? []) : r.options
   const skip = KIND[r.kind]?.skip
-  const sentence = r.kind !== 'data' && r.kind !== 'view' && r.kind !== 'apply'
+  const sentence = r.kind !== 'data' && r.kind !== 'view' && r.kind !== 'apply' && r.kind !== 'place'
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -289,6 +344,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
       const el = e.target
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return
       if (r.kind === 'data') return // 데이터 고르기는 DataPick이 키를 받는다
+      if (r.kind === 'place') return // 자리 놓기는 PlacePick이 받는다
       if (e.key === 'Enter' && yesNo && !blocked && !(el instanceof HTMLButtonElement)) onAnswer({ pick: 'yes' })
       else if (e.key === 'Escape' && yesNo) onAnswer({ pick: 'no' })
       else if (e.key === 'Escape' && skip) onAnswer({ skip: true })
@@ -301,11 +357,11 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
   const at = FLOW.indexOf(r.kind)
   return (
     <div key={r.id}>
-      <ol className="flow" aria-label={`카드 ${index + 1} / ${total}`}>
+      {r.kind !== 'place' && r.kind !== 'fill' && !(r.kind === 'view' && r.location) && <ol className="flow" aria-label={`카드 ${index + 1} / ${total}`}>
         {FLOW.map((k, i) => (
           <li key={k} data-state={i < at ? 'done' : i === at ? 'on' : 'todo'}>{FLOW_NAME[k]}</li>
         ))}
-      </ol>
+      </ol>}
       {r.kind === 'data' && <DataPick request={r} onAnswer={onAnswer} onFocus={onFocus} />}
       {card && sentence && (
         <div className="card" data-cursor={`side:${card.id}`}>
@@ -316,10 +372,18 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
           </div>
         </div>
       )}
-      {r.kind !== 'data' && <div className="q" data-cursor="side:question">
+      {r.kind === 'place' && <PlacePick request={r} placed={placed} onPlace={onPlace} onAnswer={onAnswer} onFocus={onFocus} />}
+      {r.kind !== 'data' && r.kind !== 'place' && <div className="q" data-cursor="side:question">
         {r.kind === 'view' && (
           <>
-            <div className="q-title">어떤 그래프나 표로 보일까요?</div>
+            {r.label ? (
+              <>
+                <div className="q-title">{r.label}</div>
+                <p className="q-ask">이 데이터를 어떤 모양으로 넣을까요? 고르면 그 자리부터 채웁니다.</p>
+              </>
+            ) : (
+              <div className="q-title">어떤 그래프나 표로 보일까요?</div>
+            )}
             {options.map((o, i) => (
               <button key={o.id} className="opt" data-act="option" onClick={() => onAnswer({ pick: o.id })}>
                 <span className="kbd">{i + 1}</span>
@@ -359,8 +423,20 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
         )}
         {sentence && (
           <>
-            <div className="q-title">{KIND[r.kind]!.q}</div>
-            {r.kind === 'fill' && <p className="q-hint">{r.label} · 지난 보고서 그 자리 값 {r.before}. {options.length ? '후보는 이번 분기 메모에서 찾은 문장입니다. 고르거나 직접 적거나 비워 두세요.' : '모르면 비워 두세요. AI가 값을 지어내지 않습니다.'}</p>}
+            {r.kind === 'fill' ? (
+              // 무엇을 채우는지(굵게) → 어떻게 할지 → 지난 보고서 그 자리 값
+              <>
+                <div className="q-title">{r.label.replace(/ · 글 칸$/, '')}</div>
+                <p className="q-ask">{FILL[r.slot].ask}</p>
+                <p className="q-hint">
+                  지난 보고서: {r.before.trim()}
+                  <br />
+                  {options.length ? '후보는 이번 분기 메모에서 찾은 문장입니다. 고르거나, 직접 적거나, 비워 두세요.' : `${FILL[r.slot].none} AI가 지어내지 않습니다.`}
+                </p>
+              </>
+            ) : (
+              <div className="q-title">{KIND[r.kind]!.q}</div>
+            )}
             {options.length === 0 && r.kind !== 'fill' && (
               <p className="q-hint">
                 {r.kind === 'cause' || r.kind === 'outlook' ? '지난 보고서와 메모에서 찾은 후보가 없습니다. 직접 적거나 비워 두세요. AI가 원인을 지어내지 않습니다.' : '후보가 없습니다. 직접 적거나 비워 두세요.'}
@@ -376,7 +452,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
                 if (text.trim()) onAnswer({ write: text })
               }}
             >
-              <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder={KIND[r.kind]!.write} />
+              <input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder={r.kind === 'fill' ? FILL[r.slot].write : KIND[r.kind]!.write} />
               <button className="btn" data-act="write" disabled={!text.trim()}>쓰기</button>
               {skip && <button type="button" className="btn link" data-act="skip" onClick={() => onAnswer({ skip: true })}>{skip} <span className="kbd">esc</span></button>}
             </form>
@@ -399,6 +475,46 @@ function summary(card: Card): string {
 }
 
 /** 1. 쓸 데이터 고르기. 줄을 누르면 왼쪽 원본에서 그 숫자를 보여주고 그래프를 펼친다. 체크한 것으로 다음에 간다 */
+/** 쓸 데이터를 체크하고, 체크한 데이터를 보고서의 점선 자리에 끌어다 놓는다. 한 자리에 여러 개를 놓을 수 있다 */
+function PlacePick({ request: r, placed, onPlace, onAnswer, onFocus }: { request: Extract<ChoiceRequest, { kind: 'place' }>; placed: Record<string, string>; onPlace: (cardId: string, location: string | null) => void; onAnswer: (a: Answer) => void; onFocus: (s: SourceRef[]) => void }) {
+  const [checked, setChecked] = useState<string[]>([])
+  const toggle = (id: string) => {
+    if (checked.includes(id)) onPlace(id, null)
+    setChecked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  }
+  const left = checked.filter((id) => !placed[id]).length
+  const slotName = (loc: string) => r.slots.find((x) => x.location === loc)?.label ?? loc
+  return (
+    <div className="q" data-cursor="side:question">
+      <div className="q-title">{checked.length ? '고른 데이터를 보고서의 점선 자리에 끌어다 놓으세요' : '이번 보고서에 쓸 데이터를 고르세요'}</div>
+      <p className="q-hint">점선 칸은 지난 보고서 양식에서 데이터가 들어갈 자리입니다. 한 자리에 여러 개를 놓을 수 있습니다. 놓은 뒤 위에서부터 하나씩 그래프·표와 문장을 고릅니다.</p>
+      {r.cards.map((c) => (
+        <div
+          key={c.id}
+          className="pick"
+          data-on={checked.includes(c.id) || undefined}
+          data-cursor={`side:${c.id}`}
+          draggable={checked.includes(c.id)}
+          onDragStart={(e) => e.dataTransfer.setData('text/card', c.id)}
+        >
+          <label className="pick-check">
+            <input type="checkbox" checked={checked.includes(c.id)} onChange={() => toggle(c.id)} />
+          </label>
+          <button className="pick-body" data-act="look" onClick={() => onFocus(c.chart.series.flatMap((x) => x.points.flatMap((p) => p.sources)))}>
+            <span className="pick-title">{c.title}</span>
+            <span className="pick-sum">{placed[c.id] ? `→ ${slotName(placed[c.id]!)}` : checked.includes(c.id) ? '보고서의 자리로 끌어다 놓으세요' : summary(c)}</span>
+          </button>
+        </div>
+      ))}
+      <div className="q-buttons">
+        <button className="btn primary" data-act="yes" disabled={left > 0} onClick={() => onAnswer({ place: checked.map((id) => ({ cardId: id, location: placed[id]! })) })}>
+          {!checked.length ? '데이터 없이 진행' : left ? `자리에 놓지 않은 데이터 ${left}개` : `${checked.length}개 넣고 위에서부터 고르기`}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function DataPick({ request: r, onAnswer, onFocus }: { request: Extract<ChoiceRequest, { kind: 'data' }>; onAnswer: (a: Answer) => void; onFocus: (s: SourceRef[]) => void }) {
   const [picked, setPicked] = useState<string[]>(r.cards.slice(0, 1).map((c) => c.id))
   const [open, setOpen] = useState<string | null>(null)

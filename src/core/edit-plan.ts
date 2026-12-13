@@ -18,7 +18,7 @@ export function codePlan(cards: Card[]): EditPlan {
     const item = splitCardId(card.id).item
     const story = stories.find((s) => s.title === item)
     if (story) story.cardIds.push(card.id)
-    else stories.push({ title: item, cardIds: [card.id], reason: '코드 규칙 순서' })
+    else stories.push({ title: item, cardIds: [card.id], reason: '' })
   }
   return { stories, skipped: [], requests: [] }
 }
@@ -51,7 +51,7 @@ export function checkPlan(raw: EditPlan, cards: Card[], mentioned: string[], fre
     const back = skipped.filter((s) => itemOf(s.cardId) === item)
     if (!back.length) continue
     for (const b of back) skipped.splice(skipped.indexOf(b), 1)
-    stories.push({ title: item, cardIds: back.map((b) => b.cardId), reason: isNew ? '지난 보고서에 없는 항목이라 다룰지 묻는다 (코드 규칙)' : '지난 보고서에 이 항목 문장이 있어 다룬다 (코드 규칙)' })
+    stories.push({ title: item, cardIds: back.map((b) => b.cardId), reason: isNew ? '지난 보고서에 없는 항목이라 다룰지 묻는다' : '지난 보고서에 이 항목 문장이 있어 다룬다' })
     dropped.push({ label: item, reason: isNew ? '편집장이 뺐지만 지난 보고서에 없는 항목이라 다시 넣음' : '편집장이 뺐지만 지난 보고서에 문장이 있어 다시 넣음' })
   }
   return { plan: { stories, skipped, requests: raw.requests.filter((r) => r.trim()) }, dropped }

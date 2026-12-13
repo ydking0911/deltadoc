@@ -45,8 +45,8 @@ export interface CodeDepsInput {
   patch(markdown: string, lines: ChangeLine[]): Promise<string>
   /** 9단계: 결과 파일을 다시 읽은 마크다운 */
   reread(output: string): Promise<string>
-  /** 그래프·표를 보고서에 넣을 수 있는지. HWPX는 kordoc이 넣지 못하므로 문장만 고른다 */
-  views?: boolean
+  /** 그래프·표를 보고서에 넣을 수 있는지. HWPX는 kordoc이 표는 넣지만 그래프는 못 넣으므로 'table' */
+  views?: boolean | 'table'
 }
 
 export interface Loaded {
@@ -97,9 +97,9 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
    * 새 문단(b{n}+항목)으로 들어갈 이야기 문장을 비운 칸에 넣는다. 절은 그 항목이 처음 나오는 블록(글·표·차트)의 절, 없으면 새 문단 자리의 절이다.
    * 그 절에서 그 항목을 말하던 칸, 그 절의 칸 순서. 없으면 새 문단 그대로 둔다 (양식 검사가 잡는다)
    */
-  const toSlot = (l: ChangeLine, cardId: string): ChangeLine => {
+  const findSlot = (l: ChangeLine, cardId: string): ChangeLine | undefined => {
     const m = /^b(\d+)\+/.exec(l.location)
-    if (!m) return l
+    if (!m) return undefined
     const item = splitCardId(cardId).item
     const used = new Set([...taken].filter(([id]) => id !== cardId).map(([, at]) => at))
     if (calc && slotsFor !== calc) codeTableLines(calc)
@@ -114,7 +114,10 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     blocks(report).forEach((b, k) => tail.length === 3 && b.startsWith('#') && b.replace(/\s/g, '').includes(tail) && secs.push(sectionOf(k)))
     if (!secs.length) secs.push(sectionOf(Number(m[1])))
     const pick = (xs: ChangeLine[]) => secs.map((sec) => xs.find((s) => secOf(s) === sec && mentions(s, item)) ?? xs.find((s) => secOf(s) === sec)).find(Boolean)
-    const slot = pick(free) ?? pick(slots)
+    return pick(free) ?? pick(slots)
+  }
+  const toSlot = (l: ChangeLine, cardId: string): ChangeLine => {
+    const slot = findSlot(l, cardId)
     if (!slot) return l
     taken.set(cardId, slot.location)
     return { ...l, location: slot.location, before: slot.before }
@@ -216,9 +219,8 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       if (dropped.length) i.onDropped?.('편집 계획', dropped)
       return plan
     }),
-    // ④는 ②의 양식에 채운다. 그래프·표 블록을 새로 넣으면 쪽이 넘치므로 문장만 고른다. ②에 있는 차트는 chartLines가 그 자리에서 이번 기간으로 바꾼다.
-    // ponytail: 같은 자리 차트의 모양(막대→꺾은선)을 바꾸는 선택은 아직 없다. DOCX 차트 XML의 모양을 바꿀 수 있게 되면 그 자리 차트 하나만 선택지로 준다
-    views: (_cards, c) => viewOptions([], c.input),
+    // 사람이 데이터를 놓은 자리마다 그래프·표·문장만 중에서 고른다. 그래프·표를 고르면 그 자리 뒤에 새 블록이 생기고 양식 검사가 알린다.
+    views: (cards, c) => viewOptions(i.views ? cards : [], c.input).filter((o) => i.views !== 'table' || !o.chart),
     // 고른 그래프·표는 그 항목 문장 바로 뒤(문장이 없으면 그 항목 문단 뒤)에 새 블록으로 넣는다
     viewLine(view, card, ids, at) {
       const after = viewMarkdown(view)
@@ -232,6 +234,24 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
     // 비워야 하는 지난 설명 칸(slots)은 비워 두지 않고, 그 칸이 말하던 항목의 이번 분기 사실 문장(코드 문장, 숫자는 검수한다)으로 채운다
     tableLines: (c) => codeTableLines(c),
     // 칸 이름: 바로 위 제목 · 행 이름 · 열 이름. 민 머리·기간은 이번 줄의 새 이름을 쓴다
+    // 데이터를 놓을 자리: 지난 설명을 비운 글 칸과 항목을 말하는 글(줄). 둘 다 없으면 절마다 마지막 글 뒤 (새 문단)
+    slots() {
+      if (calc && slotsFor !== calc) codeTableLines(calc)
+      const bs = blocks(report)
+      const title = (n: number) => bs[sectionOf(n)]?.replace(/^#+\s*/, '') ?? ''
+      const names = (calc?.pairs ?? []).map((p) => p.report).filter(Boolean)
+      const prose = (b: string) => !b.startsWith('#') && !isTable(b) && !b.startsWith('```')
+      const said = bs.flatMap((b, k) =>
+        !prose(b) ? [] : isLineBlock(b) ? b.split('\n').flatMap((l, j) => (names.some((n) => l.includes(n)) ? [{ location: `b${k}:l${j}`, label: title(k), before: l }] : [])) : names.some((n) => b.includes(n)) ? [{ location: `b${k}`, label: title(k), before: b }] : [],
+      )
+      const emptied = slots.map((l) => ({ location: l.location, label: title(Number(/^b(\d+)/.exec(l.location)![1])), before: l.before }))
+      const at = (x: { location: string }) => /^b(\d+)(?::l(\d+))?/.exec(x.location)!.slice(1).map((n) => Number(n ?? 0))
+      const all = [...emptied, ...said.filter((x) => !emptied.some((e) => e.location === x.location))].sort((a, b) => at(a)[0]! - at(b)[0]! || at(a)[1]! - at(b)[1]!)
+      if (all.length) return all
+      const last = new Map<number, number>()
+      bs.forEach((b, k) => prose(b) && last.set(sectionOf(k), k))
+      return [...last.values()].map((k) => ({ location: `b${k}+자리`, label: title(k), before: '' }))
+    },
     slotItems(location) {
       const bs = blocks(report)
       const sec = sectionOf(Number(/^b(\d+)/.exec(location)?.[1] ?? 0))
@@ -240,7 +260,12 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       return (calc?.pairs ?? []).filter((p) => text.includes(p.report)).map((p) => p.numbers)
     },
     cellName: (location, table) => {
-      if (!/:r\d+:c\d+$/.test(location)) return [blocks(report)[sectionOf(Number(/^b(\d+)/.exec(location)?.[1] ?? 0))]?.replace(/^#+\s*/, ''), '글 칸'].filter(Boolean).join(' · ')
+      if (!/:r\d+:c\d+$/.test(location)) {
+        const n = Number(/^b(\d+)/.exec(location)?.[1] ?? 0)
+        const b = blocks(report)[n] ?? ''
+        const kind = location.includes(':') || !isTable(b) ? '글 칸' : /^\*\*차트/.test(blocks(report)[n - 1] ?? '') ? '차트' : '표' // DOCX 차트는 "**차트 (모양)**" 다음 데이터 표
+        return [blocks(report)[sectionOf(n)]?.replace(/^#+\s*/, ''), kind].filter(Boolean).join(' · ')
+      }
       const { heading, row, col } = cellOf(report, location, table)
       return [heading, row, col].filter(Boolean).join(' · ')
     },

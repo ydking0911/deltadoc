@@ -56,7 +56,11 @@ type Mode = 'auto' | 'pick'
 /** 이번 실행에서 사람에게 물은 빈 칸 */
 let fills: string[] = []
 const answer = (mode: Mode) => (r: ChoiceRequest): ChoiceAnswer => {
-  if (r.kind === 'data') return { requestId: r.id, picks: mode === 'pick' ? r.cards.slice(0, 1).map((c) => c.id) : [] }
+  // 이야기마다 첫 카드를 그 항목 이름이 든 절의 자리(없으면 첫 자리)에 놓는다
+  if (r.kind === 'place') {
+    const firsts = [...new Map(r.cards.map((c) => [c.id.slice(c.id.indexOf(':') + 1), c])).values()]
+    return { requestId: r.id, place: mode === 'pick' && r.slots.length ? firsts.map((c) => ({ cardId: c.id, location: (r.slots.find((x) => x.before.includes(c.id.slice(c.id.indexOf(':') + 1))) ?? r.slots.find((x) => x.label.includes(c.id.slice(c.id.indexOf(':') + 1))) ?? r.slots[0])!.location })) : [] }
+  }
   if (r.kind === 'view') return { requestId: r.id, pick: r.options[0]!.id }
   if (r.kind === 'wording') return r.options[0] ? { requestId: r.id, pick: r.options[0].id } : { requestId: r.id, skip: true }
   if (r.kind === 'apply') return { requestId: r.id, pick: r.problems.length ? 'no' : 'yes' }
@@ -75,8 +79,8 @@ async function runCase(c: NonNullable<Awaited<ReturnType<typeof readCase>>>, mod
     aliases,
     thresholds,
     views: true,
-    // 반영을 거절하면 같은 이야기를 다시 묻는다. 검수에 걸린 이야기가 끝없이 돌지 않게 두 번째부터는 뺀다
-    ask: async (r) => (r.kind === 'data' && retries > 0 ? ((retries = 0), { requestId: r.id, picks: [] }) : (r.kind === 'apply' && r.problems.length && retries++, answer(mode)(r))),
+    // 반영을 거절하면 같은 자리를 다시 묻는다. 검수에 걸린 자리가 끝없이 돌지 않게 두 번째에는 그래프·표 없이 문장도 넣지 않는다
+    ask: async (r) => (retries > 0 && r.kind === 'view' ? { requestId: r.id, pick: r.options.at(-1)!.id } : retries > 0 && r.kind === 'wording' ? ((retries = 0), { requestId: r.id, skip: true }) : (r.kind === 'apply' && r.problems.length && retries++, answer(mode)(r))),
     patch: async (md) => ((saved = md), 'out.md'),
     reread: async () => saved,
   })

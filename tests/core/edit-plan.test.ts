@@ -9,10 +9,10 @@ describe('codePlan', () => {
   it('카드 순서 그대로 같은 항목끼리 묶고 모두 다룬다', () => {
     expect(codePlan(cards)).toEqual({
       stories: [
-        { title: '매출', cardIds: ['qoq:매출', 'yoy:매출'], reason: '코드 규칙 순서' },
-        { title: '법인세비용', cardIds: ['qoq:법인세비용'], reason: '코드 규칙 순서' },
-        { title: '구독', cardIds: ['streak:구독'], reason: '코드 규칙 순서' },
-        { title: '기타비용', cardIds: ['yoy:기타비용'], reason: '코드 규칙 순서' },
+        { title: '매출', cardIds: ['qoq:매출', 'yoy:매출'], reason: '' },
+        { title: '법인세비용', cardIds: ['qoq:법인세비용'], reason: '' },
+        { title: '구독', cardIds: ['streak:구독'], reason: '' },
+        { title: '기타비용', cardIds: ['yoy:기타비용'], reason: '' },
       ],
       skipped: [],
       requests: [],
@@ -53,7 +53,7 @@ describe('checkPlan', () => {
 
   it('지난 보고서에 없는 항목도 다시 넣어 다룰지 묻는다', () => {
     const { plan, dropped } = checkPlan({ stories: [{ title: '매출', cardIds: ['qoq:매출'], reason: '' }], skipped: [], requests: [] }, cards, ['매출'], ['법인세비용'])
-    expect(plan.stories.at(-1)).toEqual({ title: '법인세비용', cardIds: ['qoq:법인세비용'], reason: '지난 보고서에 없는 항목이라 다룰지 묻는다 (코드 규칙)' })
+    expect(plan.stories.at(-1)).toEqual({ title: '법인세비용', cardIds: ['qoq:법인세비용'], reason: '지난 보고서에 없는 항목이라 다룰지 묻는다' })
     expect(dropped).toEqual([{ label: '법인세비용', reason: '편집장이 뺐지만 지난 보고서에 없는 항목이라 다시 넣음' }])
   })
 })

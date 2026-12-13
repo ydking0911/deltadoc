@@ -129,7 +129,7 @@ export function registerReportIpc(): void {
         patch: async (markdown, lines) => (session.output = await writeCopy(report, markdown, lines, periodsOf(numbers.read.input.items))),
         reread: async (file) => (await loadReport(file)).markdown,
         checkForm: async (file) => checkForm(report.form, (await loadReport(file)).form, periodsOf(numbers.read.input.items).at(-2) ?? ''),
-        views: !report.hwpx, // HWPX에는 그래프·표 블록을 넣지 못한다
+        views: report.hwpx ? 'table' : true, // HWPX에는 표는 넣을 수 있지만 그래프는 못 넣는다
         ...llm,
         aliases: aliasesJson.groups,
         thresholds,
