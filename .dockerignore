@@ -1,0 +1,19 @@
+# 이미지에 넣지 않는 것. 특히 .env 와 data/(실제 공시 자료)는 절대 들어가지 않게 한다
+.git
+.github
+.omc
+.claude
+node_modules
+out
+dist
+demo/dist
+release
+build
+coverage
+data
+output
+tmp
+.env
+.env.*
+!.env.example
+*.log

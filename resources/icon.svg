@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- 앱 아이콘: macOS 아이콘 틀(1024 안의 824 둥근 사각형)에 흰 바탕, 가운데 로고 (받은 그림처럼 Δ가 희게 보인다) -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FFFFFF"/>
+  <g transform="translate(262 266) scale(0.25)">
+    <path fill="#378ADD" fill-rule="evenodd" d="M0 1969L277 1488V739.3A739.8 739.8 0 0 1 988.2 0H1385V594H1862L1446 0L2000 594V1969Z M131 1906.5L769.5 800.4L1408 1906.5Z M485.8 1783.5L769.5 1292.2L1053.2 1783.5Z"/>
+  </g>
+</svg>
