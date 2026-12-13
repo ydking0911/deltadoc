@@ -14,6 +14,7 @@ import type {
 } from '../shared/choices'
 import { codePlan } from '../core/edit-plan.ts'
 import { mergeLines } from '../core/report-lines.ts'
+import { parseNumber } from '../core/parse-number.ts'
 
 export interface SourceOptions {
   cause: Option[]
@@ -43,6 +44,8 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   wordings(card: Card, calc: Calc): Option[]
   /** 코드가 사용자 선택 없이 넣는 줄: 표·한 줄 수치의 숫자 갱신, 지난 분기 설명 줄(글머리표·각주) 지우기 */
   tableLines(calc: Calc): ChangeLine[]
+  /** 표·차트 칸의 이름("영업비용 · 인건비 · 3Q23"). 값이 없어 비울 칸을 물을 때 보인다 */
+  cellName?(location: string, table: ChangeLine[]): string
   /** 6. 카드 하나의 선택으로 수정 줄을 만든다. attempt는 1부터, 재시도면 다듬기를 끄는 등에 쓴다 */
   compose(selection: Selection, requestIds: string[], attempt: number): Promise<ChangeLine[]>
   /** 7. 검수. 문제 목록, 없으면 빈 배열 */
@@ -211,6 +214,13 @@ export async function runReport<L extends { rows: string[] }, M, C>(
 
     enter('changes')
     const table = deps.tableLines(calc)
+    // 수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 적은 값은 그 글이 근거다
+    for (const [k, l] of table.entries()) {
+      if (!/:r\d+:c\d+$/.test(l.location) || l.after !== '' || l.before === '') continue
+      const label = deps.cellName?.(l.location, table) ?? l.location
+      const { answer } = await ask({ kind: 'fill', location: l.location, label, before: l.before })
+      if ('write' in answer) table[k] = { ...l, after: answer.write.trim(), basis: [`사람이 적은 값 ${answer.write.trim()}`] }
+    }
     // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다
     let lines = mergeLines([...table, ...approved])
     const allowed = new Set(chosen.flatMap((c) => c.ids))
@@ -254,6 +264,7 @@ function pickOf(answer: ChoiceAnswer): string | undefined {
 }
 
 function isValid(request: ChoiceRequest, answer: ChoiceAnswer): boolean {
+  if (request.kind === 'fill') return 'skip' in answer || ('write' in answer && parseNumber(answer.write) !== null)
   if (request.kind === 'apply') {
     const pick = pickOf(answer)
     if (request.problems.length) return pick === 'no' // 검수에 걸린 줄은 반영할 수 없다

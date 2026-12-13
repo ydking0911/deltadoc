@@ -137,7 +137,7 @@ export function Work({ loaded, sheet, onFinish }: { loaded: Loaded; sheet: Sheet
   const pendingAt = useMemo(() => new Set(pending.map((l) => l.location)), [s.request]) // eslint-disable-line react-hooks/exhaustive-deps
   const shown = mergeLines([...(calc?.table ?? []), ...s.approved, ...pending])
   const checked = ORDER.indexOf(s.step) >= ORDER.indexOf('patch')
-  const askedIds = !s.request ? [] : s.request.kind === 'data' ? s.request.cards.map((c) => c.id) : s.request.kind === 'view' ? s.request.cardIds : [s.request.cardId]
+  const askedIds = !s.request ? [] : s.request.kind === 'data' ? s.request.cards.map((c) => c.id) : s.request.kind === 'view' ? s.request.cardIds : 'cardId' in s.request ? [s.request.cardId] : []
   const asked = askedIds[0]
   const askedAt = s.cards.findIndex((c) => c.id === asked)
   const settled = Object.keys(s.decided).length
@@ -261,12 +261,13 @@ function Pipeline({ step }: { step: StepName }) {
 }
 
 const FLOW: ChoiceRequest['kind'][] = ['data', 'view', 'wording', 'interpretation', 'cause', 'outlook', 'apply']
-const FLOW_NAME: Record<ChoiceRequest['kind'], string> = { data: '데이터', view: '보여주기', wording: '문장', interpretation: '해석', cause: '원인', outlook: '전망', apply: '반영' }
+const FLOW_NAME: Record<ChoiceRequest['kind'], string> = { data: '데이터', view: '보여주기', wording: '문장', interpretation: '해석', cause: '원인', outlook: '전망', apply: '반영', fill: '빈 칸' }
 const KIND: Record<string, { q: string; skip?: string; write: string }> = {
   wording: { q: '문장을 넣는다면 어떻게 쓸까요?', skip: '문장 넣지 않기', write: '직접 쓰기' },
   interpretation: { q: '해석을 붙일까요?', skip: '붙이지 않기', write: '직접 쓰기' },
   cause: { q: '원인을 쓸까요?', skip: '비워 두기', write: '직접 쓰기' },
   outlook: { q: '전망·계획을 쓸까요?', skip: '비워 두기', write: '직접 쓰기' },
+  fill: { q: '수치 파일에 값이 없는 칸입니다. 값을 적을까요?', skip: '비워 두기', write: '값 (숫자)' },
 }
 
 /** 지금 묻는 것 하나. 숫자 키로 후보를 고르고, Enter는 넣기·반영, Esc는 빼기·비워 두기·다시 고르기다 */
@@ -278,7 +279,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
   }, [r.id])
   const yesNo = r.kind === 'apply'
   const blocked = r.kind === 'apply' && r.problems.length > 0
-  const options: Option[] = r.kind === 'data' || r.kind === 'apply' ? [] : r.options
+  const options: Option[] = r.kind === 'data' || r.kind === 'apply' || r.kind === 'fill' ? [] : r.options
   const skip = KIND[r.kind]?.skip
   const sentence = r.kind !== 'data' && r.kind !== 'view' && r.kind !== 'apply'
 
@@ -359,7 +360,8 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
         {sentence && (
           <>
             <div className="q-title">{KIND[r.kind]!.q}</div>
-            {options.length === 0 && (
+            {r.kind === 'fill' && <p className="q-hint">{r.label} · 지난 보고서 그 자리 값 {r.before}. 모르면 비워 두세요. AI가 값을 지어내지 않습니다.</p>}
+            {options.length === 0 && r.kind !== 'fill' && (
               <p className="q-hint">
                 {r.kind === 'cause' || r.kind === 'outlook' ? '지난 보고서와 메모에서 찾은 후보가 없습니다. 직접 적거나 비워 두세요. AI가 원인을 지어내지 않습니다.' : '후보가 없습니다. 직접 적거나 비워 두세요.'}
               </p>

@@ -158,6 +158,15 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       const bullets = bulletLines(c.report, c.calc, c.pairs, c.periods)
       return [...tableLines(c.report, c.calc, c.pairs, c.periods), ...chartLines(c.report, c.calc, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods), ...bullets.auto, ...bullets.cleared, ...proseLines(c.report, c.calc, c.pairs, c.periods)]
     },
+    // 칸 이름: 바로 위 제목 · 행 이름 · 열 이름. 민 머리·기간은 이번 줄의 새 이름을 쓴다
+    cellName: (location, table) => {
+      const [, n, r, c] = /^b(\d+):r(\d+):c(\d+)$/.exec(location)!.map(Number)
+      const bs = blocks(report)
+      const rows = bs[n!]!.split('\n').map((row) => row.split('|').slice(1, -1).map((x) => x.trim()))
+      const now = (rr: number, cc: number) => table.find((l) => l.location === `b${n}:r${rr}:c${cc}`)?.after ?? rows[rr]?.[cc] ?? ''
+      const heading = bs.slice(0, n).findLast((x) => x.startsWith('#'))?.replace(/^#+\s*/, '')
+      return [heading, now(r!, 0), now(0, c!)].filter(Boolean).join(' · ')
+    },
     async compose(selection, ids, attempt) {
       const l = paragraphLine(report, selection, ids, calc!.pairs)
       const chosen = [selection.wording, selection.interpretation, selection.cause, selection.outlook].flatMap((p) => (p ? ['option' in p ? p.option.label : p.written] : []))
