@@ -18,6 +18,12 @@ interface Props {
   calc?: CalcResult[]
   focus?: SourceRef[]
   onFocus?: (sources: SourceRef[]) => void
+  /** 아직 채우지 않은 블록. 제목은 양식이라 보이고, 나머지는 빈 자리로 그린다 (작업 화면에서 위에서부터 채워지는 것을 보인다) */
+  blank?: (block: number) => boolean
+  /** 데이터를 놓을 자리. open이면 끌어다 놓을 수 있다 */
+  drops?: { location: string; label: string; before: string; open: boolean; cards: { id: string; title: string }[] }[]
+  onDrop?: (location: string, cardId: string) => void
+  onLift?: (cardId: string) => void
 }
 
 const cells = (row: string) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
@@ -46,7 +52,26 @@ function ViewBlock({ text }: { text: string }) {
 }
 const isView = (text: string) => text.startsWith('```chart') || text.startsWith('|')
 
-export function ReportDoc({ markdown, lines, memo = '', pending, checked = false, calc = [], focus = [], onFocus }: Props) {
+export function ReportDoc({ markdown, lines, memo = '', pending, checked = false, calc = [], focus = [], onFocus, blank, drops = [], onDrop, onLift }: Props) {
+  const dropsAt = (bi: number) =>
+    drops.filter((d) => Number(/^b(\d+)/.exec(d.location)?.[1]) === bi).map((d) => (
+      <div
+        key={d.location}
+        className="drop"
+        data-open={d.open || undefined}
+        data-cursor={`report:${d.location}`}
+        onDragOver={(e) => d.open && e.preventDefault()}
+        onDrop={(e) => {
+          const id = e.dataTransfer.getData('text/card')
+          if (id) onDrop?.(d.location, id)
+        }}
+      >
+        <span className="drop-label">{d.cards.length ? '이 데이터가 들어갈 자리' : '데이터를 놓을 자리'}{d.before && ` · 지난: ${d.before.replace(/^\s*[-*▪•·]\s*/, '').slice(0, 40)}`}</span>
+        {d.cards.map((c) => (
+          <button key={c.id} className="chip" title={d.open ? '누르면 뺍니다' : undefined} onClick={() => onLift?.(c.id)}>{c.title}</button>
+        ))}
+      </div>
+    ))
   const at = new Map(lines.map((l) => [l.location, l]))
   const byId = new Map(calc.map((c) => [c.id, c]))
   const focused = new Set(focus.filter((f) => f.file !== 'numbers').map((f) => `${f.file}:${f.at}`))
@@ -63,6 +88,13 @@ export function ReportDoc({ markdown, lines, memo = '', pending, checked = false
           const loc = `b${bi}`
           const added = lines.filter((l) => l.location.startsWith(`${loc}+`)) // 이 블록 뒤에 넣는 새 문단 (항목마다 하나)
           const heading = b.startsWith('# ') ? 'h1' : b.startsWith('#') ? 'h2' : ''
+          if (blank?.(bi) && !heading)
+            return (
+              <div key={bi}>
+                {!drops.some((d) => d.location === loc) && <div className="doc-slot" data-cursor={`report:${loc}`} />}
+                {dropsAt(bi)}
+              </div>
+            )
           return (
             <div key={bi}>
               {b.startsWith('```chart') ? (
@@ -105,6 +137,7 @@ export function ReportDoc({ markdown, lines, memo = '', pending, checked = false
                   </p>
                 ),
               )}
+              {dropsAt(bi)}
             </div>
           )
         })}
