@@ -9,6 +9,8 @@ export interface Bridge {
   reportHint: string
   /** 샘플 버튼 옆 안내 글 */
   sampleNote: string
+  /** AI 후보를 쓸 수 있는지와 남은 횟수 안내. 웹 데모만 쓴다 (앱은 키가 메인 프로세스에 있다) */
+  aiNote?(): Promise<string | null>
   saveLabel: string
   loadNumbers(file: File): Promise<NumbersFile>
   loadReport(file: File): Promise<ReportFile>
