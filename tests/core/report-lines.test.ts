@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, bulletLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -208,5 +208,24 @@ describe('실제 IR 모양 (카카오에서 찾은 것)', () => {
     const out = applyLines(md, lines)
     expect(out).toContain('| 당기순이익률 | 5.5% | 5.8% | 8.0% |')
     expect(out).toContain('| 마케팅비 |  | 7 | 6 |')
+  })
+})
+
+describe('chartLines', () => {
+  it('차트 열은 지난 값이 맞는 항목으로 찾아 한 기간 밀고, 못 찾은 열은 지난 값을 옮기고 이번 기간은 비운다', () => {
+    const md = ['**차트 (세로 막대형)**', '', '| 항목 | 플랫폼 | 기타 | 합계 |', '| --- | --- | --- | --- |', '| 1Q | 100 | 7 | 211 |', '| 2Q | 110 | 8 | 221 |', '| 3Q | 120 | 9 | 241 |', '', '| 항목 | OPM |', '| --- | --- |', '| 1Q | 10 |', '| 2Q | 10.0 |', '| 3Q | 10.0 |'].join('\n')
+    const real: InterpretInput = {
+      // 이름이 같은 "기타"는 다른 뜻이라 값이 맞지 않는다. 합계는 매출(반올림 차이 1까지)
+      items: [item('매출', [210, 220, 240, 250]), item('플랫폼 부문', [100, 110, 120, 125]), item('기타', [1, 2, 3, 4]), item('영업이익', [21, 22, 24, 30], { profit: true })],
+      margin: { revenue: '매출', profit: '영업이익' },
+    }
+    real.items.forEach((s) => s.periods.forEach((p, i) => (p.label = `${i + 1}Q`)))
+    const c = calculate(real)
+    const lines = chartLines(md, c, ['1Q', '2Q', '3Q', '4Q'])
+    const out = applyLines(md, lines)
+    expect(out).toContain('| 2Q | 110 | 8 | 220 |')
+    expect(out).toContain('| 4Q | 125 |  | 250 |')
+    expect(out).toContain('| 4Q | 12.0 |')
+    expect(reviewNumbers(lines, c)).toEqual([])
   })
 })

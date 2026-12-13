@@ -169,7 +169,14 @@ export async function runReport<L extends { rows: string[] }, M, C>(
           if (i === 0 || !b || w[0]!.label.split(' ')[0] !== subject) return w[0]!
           return { ...b, label: b.label.slice(subject.length).trim() }
         })
-        const joined: Option[] = parts.length > 1 ? [{ id: parts.map((o) => o.id).join('+'), label: parts.map((o) => o.label).join(' '), basis: parts.flatMap((o) => o.basis ?? []) }] : []
+        // 개조식 문장("▪ (QoQ) 매출 -4%")이 같은 머리면 머리를 한 번만 쓰고 쉼표로 잇는다 ("▪ (QoQ) 매출 -4%, 플랫폼 부문 -1%")
+        const firsts = wordings.filter((w) => w.length).map((w) => w[0]!)
+        const head = (o: Option) => /^\S \((?:YoY|QoQ)\) /.exec(o.label)?.[0]
+        const tag = firsts[0] && head(firsts[0])
+        const noted = tag !== undefined && firsts.every((o) => head(o) === tag)
+        const join = noted ? firsts : parts
+        const label = noted ? `${tag}${firsts.map((o) => o.label.slice(tag.length)).join(', ')}` : parts.map((o) => o.label).join(' ')
+        const joined: Option[] = join.length > 1 ? [{ id: join.map((o) => o.id).join('+'), label, basis: join.flatMap((o) => o.basis ?? []) }] : []
         const wording = await question('wording', picked[0]!.id, [...joined, ...wordings.flat()])
         if (!wording && !view.chart && !view.table) break // 문장도 그래프·표도 없으면 다루지 않는다
         let selection: Selection | null = null
