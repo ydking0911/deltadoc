@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import { patchDocxBytes, readDocx } from '../../src/adapters/docx/docx'
+import { patchDocxBytes, readDocx, readDocxForm } from '../../src/adapters/docx/docx'
 import type { ChangeLine } from '../../src/shared/changes'
 
 // 작은 합성 DOCX: 굵은 제목, 런이 둘로 나뉜 한 줄 수치, 숫자 표, 막대 차트 하나
@@ -76,5 +76,20 @@ describe('DOCX 쓰기', () => {
     const z = await JSZip.loadAsync(data)
     expect(Object.keys(z.files).filter((f) => f.endsWith('/'))).toEqual([]) // 폴더 항목을 만들지 않는다
     expect(await z.file('[Content_Types].xml')!.async('string')).toContain('/word/charts/chart2.xml')
+  })
+})
+
+describe('DOCX 양식', () => {
+  it('쪽 크기·머리글·차트 크기를 읽고, 머리글의 지난 기간 이름을 바꾼다', async () => {
+    const z = await JSZip.loadAsync(await sample())
+    const page = '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:pgSz w:w="19200" w:h="10800" w:orient="landscape"/><w:pgMar w:top="900" w:right="900" w:bottom="700" w:left="900"/></w:sectPr>'
+    z.file('word/document.xml', doc.replace('<w:sectPr/>', page).replace('<wp:inline>', '<wp:inline><wp:extent cx="4762500" cy="1841500"/>'), { createFolders: false })
+    z.file('word/header1.xml', `<?xml version="1.0"?><w:hdr ${W}><w:p><w:r><w:t>2Q24 Earnings Release</w:t></w:r></w:p></w:hdr>`, { createFolders: false })
+    const data = await z.generateAsync({ type: 'uint8array' })
+    const form = await readDocxForm(data)
+    expect(form).toMatchObject({ unit: '쪽', pages: 1, page: { w: 19200, h: 10800, landscape: true }, header: ['2Q24 Earnings Release'] })
+    expect(form.slots.find((s) => s.kind === 'chart')).toMatchObject({ width: 17400, size: { cx: 4762500, cy: 1841500 } })
+    const patched = await patchDocxBytes(data, [], (t) => t.replace('2Q24', '3Q24'))
+    expect((await readDocxForm(patched.data)).header).toEqual(['3Q24 Earnings Release'])
   })
 })

@@ -279,7 +279,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
   }, [r.id])
   const yesNo = r.kind === 'apply'
   const blocked = r.kind === 'apply' && r.problems.length > 0
-  const options: Option[] = r.kind === 'data' || r.kind === 'apply' || r.kind === 'fill' ? [] : r.options
+  const options: Option[] = r.kind === 'data' || r.kind === 'apply' ? [] : r.kind === 'fill' ? (r.options ?? []) : r.options
   const skip = KIND[r.kind]?.skip
   const sentence = r.kind !== 'data' && r.kind !== 'view' && r.kind !== 'apply'
 
@@ -360,7 +360,7 @@ function Question({ request: r, card, index, total, onAnswer, onFocus }: { reque
         {sentence && (
           <>
             <div className="q-title">{KIND[r.kind]!.q}</div>
-            {r.kind === 'fill' && <p className="q-hint">{r.label} · 지난 보고서 그 자리 값 {r.before}. 모르면 비워 두세요. AI가 값을 지어내지 않습니다.</p>}
+            {r.kind === 'fill' && <p className="q-hint">{r.label} · 지난 보고서 그 자리 값 {r.before}. {options.length ? '후보는 이번 분기 메모에서 찾은 문장입니다. 고르거나 직접 적거나 비워 두세요.' : '모르면 비워 두세요. AI가 값을 지어내지 않습니다.'}</p>}
             {options.length === 0 && r.kind !== 'fill' && (
               <p className="q-hint">
                 {r.kind === 'cause' || r.kind === 'outlook' ? '지난 보고서와 메모에서 찾은 후보가 없습니다. 직접 적거나 비워 두세요. AI가 원인을 지어내지 않습니다.' : '후보가 없습니다. 직접 적거나 비워 두세요.'}

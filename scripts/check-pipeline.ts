@@ -5,7 +5,8 @@
 // 두 방식으로 돈다. auto: 이야기를 모두 빼고 코드가 자동으로 고치는 것만. pick: 이야기마다 첫 데이터·첫 그래프·첫 문장을 고른다.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { patchDocxBytes, readDocx } from '../src/adapters/docx/docx.ts'
+import { patchDocxBytes, readDocx, readDocxForm } from '../src/adapters/docx/docx.ts'
+import { checkForm, formFromMarkdown, formStale, formSummary } from '../src/core/check-form.ts'
 import { csvCells } from '../src/adapters/csv/parse-csv.ts'
 import { readHwpx } from '../src/adapters/kordoc/hwpx.ts'
 import { loadCells } from '../src/adapters/xlsx/read-cells.ts'
@@ -14,7 +15,7 @@ import { runReport } from '../src/agent/run-report.ts'
 import { numberNames } from '../src/core/find-patterns.ts'
 import { matchItems, reportItemsFromMarkdown } from '../src/core/match-items.ts'
 import { readNumbers, type BreakdownRule } from '../src/core/read-numbers.ts'
-import { applyLines, blocks, compareReports } from '../src/core/report-lines.ts'
+import { applyLines, blocks, compareReports, periodsOf, renamePeriod } from '../src/core/report-lines.ts'
 import { reportUnit, scaleInput } from '../src/core/units.ts'
 import { VIEW_TAG } from '../src/core/view-options.ts'
 import type { ChangeLine } from '../src/shared/changes'
@@ -104,6 +105,10 @@ for (const name of names) {
   const unpaired = reportItems.filter((i) => !pairs.some((p) => p.report === i))
 
   const lines: string[] = [`# ${name}`, '', `수치: ${c.nf} · ${read.notes.join(' · ')}`, `보고서: ${c.rf} · 블록 ${blocks(c.report).length}개`]
+  // 양식은 ②를 넣을 때 먼저 뽑는다. ④는 이 양식의 칸에 ③을 채워 만들고, 마지막에 이 양식과 대조한다
+  const last = periodsOf(read.input.items).at(-2) ?? ''
+  const form = c.rf.endsWith('.docx') ? await readDocxForm(c.bytes) : formFromMarkdown(c.report)
+  lines.push(`양식: ${formSummary(form)}`, ...formStale(form).map((x) => `- 바꿀 곳: ${x}`))
   lines.push(`보고서 항목 ${reportItems.length}개 중 짝 ${reportItems.length - unpaired.length}개${unpaired.length ? ` · 짝 없음: ${unpaired.join(', ')}` : ''}`)
   const row = [name]
   for (const mode of ['auto', 'pick'] as const) {
@@ -122,12 +127,17 @@ for (const name of names) {
       await writeFile(path.join(out, `${mode}.md`), result)
       // DOCX: 원본에 반영하고 다시 읽어, 마크다운으로 기대한 결과와 블록마다 견준다
       if (c.rf.endsWith('.docx')) {
-        const patched = await patchDocxBytes(c.bytes, r.lines)
+        const patched = await patchDocxBytes(c.bytes, r.lines, (t) => renamePeriod(t, last, periodsOf(read.input.items).at(-1)!))
         await writeFile(path.join(out, `${mode}.docx`), patched.data)
         // 앱의 결과 확인(compareReports)과 같은 비교: md의 그래프 블록은 DOCX의 차트 머리 + 표와 같게 본다
         const diff = compareReports(result, await readDocx(patched.data))
         lines.push(`DOCX 반영: 건너뜀 ${patched.skipped.length}개, 다시 읽은 결과와 다른 곳 ${diff.length}개`, ...patched.skipped.slice(0, 10).map((x) => `- 건너뜀 ${x}`), ...diff.slice(0, 10).map((x) => `- ${x}`))
+
       }
+      // 앱과 같은 양식 검사: 저장한 결과를 ②의 양식과 대조한다
+      const after = c.rf.endsWith('.docx') ? await readDocxForm((await patchDocxBytes(c.bytes, r.lines, (t) => renamePeriod(t, last, periodsOf(read.input.items).at(-1)!))).data) : formFromMarkdown(result)
+      const formProblems = checkForm(form, after, last)
+      lines.push(`양식 검사: 문제 ${formProblems.length}개`, ...formProblems.map((x) => `- ${x}`))
       if (c.expected) {
         const diff = missing(c.expected, result)
         lines.push(`정답 블록 ${blocks(c.expected).length}개 중 결과에 없는 것 ${diff.length}개`, ...diff.map((d) => `- ${d.replace(/\n/g, ' ⏎ ').slice(0, 160)}`))

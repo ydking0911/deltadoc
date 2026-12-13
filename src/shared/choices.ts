@@ -46,8 +46,11 @@ export type ChoiceRequest =
   | { id: string; kind: Question; cardId: string; options: Option[] }
   /** problems: 이 줄들의 검수 결과(근거에 없는 숫자, 남은 지난 값). 있으면 반영할 수 없고 다시 고른다 */
   | { id: string; kind: 'apply'; cardId: string; lines: ChangeLine[]; problems: string[]; view: Option }
-  /** 수치 파일에 값이 없어 비울 표·차트 칸. 사람이 값을 적거나(write, 숫자) 비워 둔다(skip). label은 "영업비용 · 인건비 · 3Q23" 같은 칸 이름 */
-  | { id: string; kind: 'fill'; location: string; label: string; before: string }
+  /**
+   * 수치 파일에 값이 없어 비울 표·차트 칸, 또는 채우지 못한 글 칸(지난 설명)·발표일. 사람이 적거나(write. 표 칸은 숫자) 비워 둔다(skip).
+   * label은 "영업비용 · 인건비 · 3Q23" 같은 칸 이름. options: 글 칸이면 그 쪽 항목의 원인·전망 후보(메모 출처, LLM이 찾고 코드가 출처를 확인한 것). 고르면(pick) 그 문장이 들어간다
+   */
+  | { id: string; kind: 'fill'; location: string; label: string; before: string; options?: Option[] }
 
 /** pick: 선택지 ID. apply는 'yes' | 'no'. picks: data에서 고른 카드 ID들. write: 직접 쓴 글. skip: 비워 두기 */
 export type ChoiceAnswer =

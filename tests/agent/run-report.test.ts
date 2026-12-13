@@ -180,7 +180,7 @@ describe('runReport', () => {
     const answer: Answerer = (r) => (r.kind === 'data' ? { requestId: r.id, picks: ['op', 'rev'] } : defaultAnswer(r))
     const { events } = await run(fakeDeps({ plan: async () => plan, wordings: (c) => said[c.id]!.map((label, i) => ({ id: `${c.id}/${'AB'[i]}`, label })) }, answer))
     const wording = events.find((e) => e.type === 'wait' && e.request.kind === 'wording')
-    const first = wording?.type === 'wait' && 'options' in wording.request ? wording.request.options[0] : undefined
+    const first = wording?.type === 'wait' && 'options' in wording.request ? wording.request.options?.[0] : undefined
     expect(first).toMatchObject({ id: 'op/A+rev/B', label: '미디어는 38.9% 감소한 55십억원입니다. 4분기 연속 감소했습니다.' })
   })
 

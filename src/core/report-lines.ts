@@ -359,41 +359,87 @@ const JUDGE = /비슷|유사|소폭|대폭|크게|큰\s?폭|급[증감등락]|�
  * 방향 말(증가·감소)을 부호에 맞춘다. 그래도 지난 값이 남는 문장은 지운다(이번 분기에 맞지 않는 지난 설명이다).
  * 그 문단에 고른 이야기가 있으면 mergeLines에서 고른 줄이 이긴다
  */
+/**
+ * 지난 분기의 비교·판단 문장. ④에는 ③으로 다시 만든 것과 사람이 고른 것만 들어간다.
+ * 그 밖의 ② 문장 중 이런 말이 있으면 지난 분기 이야기라 지운다("(QoQ) 보수적인 채용 기조 유지", "-709명 YoY").
+ * 정의·단위·유의사항처럼 비교가 없는 틀 문장은 남긴다
+ */
+const CLAIM = new RegExp(`YoY|QoQ|전분기|전년|전기\\s*대비|${JUDGE.source}`, 'i')
+
+/** 글 속 기간 이름을 바꾼다: "3분기" → "4분기", "3Q24" → "4Q24", "2024년 3분기" → "2024년 4분기". 해가 바뀌는데 연도를 모르면 두지 않는다 */
+export function renamePeriod(text: string, from: string, to: string): string {
+  const [a, b] = [period(from), period(to)]
+  if (!a?.q || !b?.q || (b.y === undefined && b.q < a.q)) return text
+  const year = (y: string) => (b.y !== undefined ? y.replace(/\d{2}$/, String(b.y).padStart(2, '0')) : y)
+  const same = (q: string, y?: string) => Number(q) === a.q && (a.y === undefined || y === undefined || Number(y.slice(-2)) === a.y)
+  return text
+    .replace(/((?:19|20)\d{2})(년\s*)([1-4])분기/g, (m, y: string, mid: string, q: string) => (same(q, y) ? `${year(y)}${mid}${b.q}분기` : m))
+    .replace(/(?<!년\s*|\d)([1-4])분기/g, (m, q: string) => (same(q) ? `${b.q}분기` : m))
+    .replace(/(?<![\w])([1-4])Q(\d{2})?(?![\w])/g, (m, q: string, y?: string) => (same(q, y) ? `${b.q}Q${y ? year(y) : ''}` : m))
+}
+
+/** 날짜 ("2024. 8. 8", "2024년 8월 8일") */
+export const DATE = /(?:19|20)\d{2}\s*[.년/-]\s*\d{1,2}\s*[.월/-]\s*\d{1,2}(?:\s*일)?/
+/** 발표일 줄의 근거 꼬리표. 이 줄은 날짜만 빼 두고, 사람이 적은 날짜를 그 자리에 넣는다 */
+export const DATE_BASIS = '발표일'
+/**
+ * 발표일: 날짜가 있는 첫 짧은 글 블록("2024. 8. 8 | Kakao Investor Relations"). 지난 보고서의 날짜라 빼 두고 사람에게 묻는다.
+ * ponytail: 첫 하나만 본다. 본문 일정("8. 8 이사회")까지 묻게 되면 질문이 너무 많아진다
+ */
+export function dateLines(markdown: string): ChangeLine[] {
+  const bs = blocks(markdown)
+  const i = bs.findIndex((b) => b.length <= 60 && !b.startsWith('#') && !isTable(b) && DATE.test(b))
+  return i < 0 ? [] : [{ location: `b${i}`, before: bs[i]!, after: bs[i]!.replace(DATE, '').trim(), basis: [DATE_BASIS], choiceIds: [] }]
+}
+
 export function proseLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
   const [prev, latest] = [periods.at(-2), periods.at(-1)]
   if (!prev || !latest || !pairs.length) return []
   const yoy = yoyOf(periods)
   const old = lastValues(calc, prev)
   const value = (id: string) => calc.find((c) => c.id === id)
-  const NAME = new RegExp(pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|'))
+  const NAME = new RegExp(pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|'), 'g')
   const out: ChangeLine[] = []
   const bs = blocks(markdown)
   bs.forEach((b, bi) => {
     if (b.startsWith('#') || b.startsWith('```') || b.startsWith('**') || isTable(b) || isLineBlock(b) || figureItem(bs, bi, pairs)) return
-    if (!staleTokens(b, old, periods).length) return
+    if (!staleTokens(b, old, periods).length && !CLAIM.test(b)) return
     const basis: string[] = []
     const kept = b.split(/(?<=[.。])\s+/).flatMap((s) => {
-      if (!staleTokens(s, old, periods).length) return [s]
-      const p = pairs.find((x) => x.report === NAME.exec(s)?.[0])
-      if (!p) return []
+      if (!staleTokens(s, old, periods).length) return CLAIM.test(s) ? [] : [s]
+      // 숫자는 그 앞에 나온 항목의 값이다("영업수익은 …, 영업이익은 …"). 문장을 항목 이름 자리에서 나눈다
+      const cuts = [...s.matchAll(NAME)].map((m) => m.index)
+      if (!cuts.length) return []
       const used: string[] = []
-      let rest = s
-      let after = s.replace(/(전분기|전기|전년\s?동기|전년)(\s*대비\s*)(\d[\d,]*(?:\.\d+)?)%(\s*)(증가|감소|상승|하락|개선|악화)/g, (m, base: string, mid: string, num: string, sp: string, word: string) => {
-        const v = value(`rate:${p.numbers}:${/전년/.test(base) ? yoy : prev}→${latest}`)
-        if (!v) return m
-        used.push(v.id)
-        rest = rest.replace(m, '')
-        return `${base}${mid}${format(Math.abs(v.value), num, '%')}${sp}${UP.has(word) === v.value >= 0 ? word : OPPOSITE[word]}`
-      })
-      after = after.replace(new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)(\\s*)(${MONEY})`, 'g'), (m, num: string, sp: string, unit: string) => {
-        const v = value(`value:${p.numbers}:${latest}`)
-        if (!v || v.value < 0) return m
-        used.push(v.id)
-        rest = rest.replace(m, '')
-        return `${format(v.value, num, '')}${sp}${unit}`
+      let rest = s.slice(0, cuts[0])
+      let wrong = false
+      const parts = cuts.map((c, i) => {
+        const part = s.slice(c, cuts[i + 1])
+        const p = pairs.find((x) => x.report === part.match(NAME)![0])!
+        let left = part
+        const after = part
+          .replace(/(전분기|전기|전년\s?동기|전년)(\s*대비\s*)(\d[\d,]*(?:\.\d+)?)%(\s*)(증가|감소|상승|하락|개선|악화)/g, (m, base: string, mid: string, num: string, sp: string, word: string) => {
+            const v = value(`rate:${p.numbers}:${/전년/.test(base) ? yoy : prev}→${latest}`)
+            if (!v) return m
+            used.push(v.id)
+            left = left.replace(m, '')
+            return `${base}${mid}${format(Math.abs(v.value), num, '%')}${sp}${UP.has(word) === v.value >= 0 ? word : OPPOSITE[word]}`
+          })
+          .replace(new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)(\\s*)(${MONEY})`, 'g'), (m, num: string, sp: string, unit: string) => {
+            // 그 항목의 지난 값과 같은 금액만 바꾼다. 다른 기간 값이나 단위가 다른 금액은 무엇인지 몰라 문장을 지운다
+            const [was, v] = [prev, latest].map((at) => value(`value:${p.numbers}:${at}`))
+            if (!was || !v || v.value < 0 || round(Math.abs(was.value), num.split('.')[1]?.length ?? 0) !== parseNumber(num)) return ((wrong = true), m)
+            used.push(v.id)
+            left = left.replace(m, '')
+            return `${format(v.value, num, '')}${sp}${unit}`
+          })
+        rest += left
+        return after
       })
       // 바꾼 자리 밖에 판단 말이 남으면 숫자만 바꾼 문장이 틀린다("23,300백만원으로 전분기와 비슷한 수준"). 지운다
-      if (staleTokens(rest, old, periods).length || JUDGE.test(rest)) return []
+      if (wrong || staleTokens(rest, old, periods).length || JUDGE.test(rest)) return []
+      // 숫자가 이번 기간 값이 됐으니 문장의 기간 이름도 이번 기간으로 ("3분기 영업수익은 …")
+      const after = renamePeriod(s.slice(0, cuts[0]) + parts.join(''), prev, latest)
       basis.push(...used)
       return [after]
     })
@@ -443,6 +489,12 @@ export function paragraphLine(markdown: string, selection: Selection, choiceIds:
   return line(`b${last >= 0 ? last : bs.length - 1}+${report}`, '', after, basis, choiceIds)
 }
 
+/** 같은 칸에 둘째 문장을 잇는다. 둘 다 같은 글머리표로 시작하면 표를 한 번만 쓰고 쉼표로 잇는다 ("▪ A, B") */
+function joinLine(a: string, b: string): string {
+  const mark = /^[▪•·◦‣\-–]\s*/.exec(b)?.[0]
+  return mark && a.startsWith(mark.trim()) ? `${a}, ${b.slice(mark.length)}` : `${a} ${b}`
+}
+
 /** 같은 위치의 줄을 하나로 합친다 (영업이익 급변 카드와 이익률 카드가 같은 문단을 고칠 때) */
 export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
   const by = new Map<string, ChangeLine>()
@@ -456,7 +508,7 @@ export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
     by.set(
       l.location,
       prev
-        ? { ...prev, after: `${prev.after} ${l.after}`, basis: [...new Set([...prev.basis, ...l.basis])], choiceIds: [...new Set([...prev.choiceIds, ...l.choiceIds])] }
+        ? { ...prev, after: joinLine(prev.after, l.after), basis: [...new Set([...prev.basis, ...l.basis])], choiceIds: [...new Set([...prev.choiceIds, ...l.choiceIds])] }
         : l,
     )
   }
@@ -627,7 +679,7 @@ const staleTokens = (text: string, old: CalcResult[], labels: string[]) =>
     return hit ? [`지난 값 "${n.raw}"가 남아 있다 (${hit.id})`] : []
   })
 
-const isTable = (b: string) => b.startsWith('|')
+export const isTable = (b: string) => b.startsWith('|')
 const cells = (row: string) =>
   row
     .trim()
@@ -645,13 +697,23 @@ export function period(s: string): { q?: number; y?: number } | undefined {
   return y ? { y: Number(y[1]!.slice(-2)) } : undefined
 }
 /** 표 머리가 수치 파일 기간 몇 번째인가. 연도가 한쪽에만 있으면 맞추지 않는다(한 해 자료의 "3분기"와 "3Q24"는 서로 모른다) */
-function periodIndex(h: string, periods: string[]): number {
+export function periodIndex(h: string, periods: string[]): number {
   const a = period(h)
   if (!a) return -1
   return periods.findIndex((p) => {
     const b = period(p)
     return b !== undefined && a.q === b.q && a.y === b.y
   })
+}
+/**
+ * 수치 파일의 기간 이름을 시간 순으로. 항목마다 빈 기간이 다를 수 있어 모든 항목의 기간을 모은다(첫 항목만 보면 그 항목의 빈 기간이 통째로 빠진다).
+ * 연도가 없는 이름("3Q", "4Q", "1Q")은 해를 넘으면 순서를 몰라 기간이 가장 많은 항목의 순서를 쓴다
+ */
+export function periodsOf(items: { periods: { label: string }[] }[]): string[] {
+  const labels = [...new Set(items.flatMap((s) => s.periods.map((p) => p.label)))]
+  const key = (l: string) => ((p) => (p?.y === undefined ? NaN : p.y * 10 + (p.q ?? 0)))(period(l))
+  if (labels.every((l) => !Number.isNaN(key(l)))) return labels.sort((a, b) => key(a) - key(b))
+  return items.reduce<{ label: string }[]>((a, s) => (s.periods.length > a.length ? s.periods : a), []).map((p) => p.label)
 }
 /** 머리 글자의 모양을 지키며 기간만 바꾼다: "3분기" → "4분기", "3Q23" → "4Q23", "2023" → "2024" */
 function relabel(h: string, to: string): string {

@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, proseLines, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, periodsOf, proseLines, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -248,9 +248,43 @@ describe('proseLines (고르지 않은 이야기의 지난 문장)', () => {
     expect(reviewNumbers(lines, calc)).toEqual([])
   })
 
+  it('한 문장에 항목이 여럿이면 숫자마다 앞의 항목 값으로 바꾼다', () => {
+    const md = '## 실적\n\n영업수익은 520,100백만원, 영업이익은 37,700백만원입니다.'
+    expect(proseLines(md, calc, pairs, periods).map((l) => l.after)).toEqual(['영업수익은 529,500백만원, 영업이익은 23,300백만원입니다.'])
+  })
+
+  it('지난 값이 아닌 금액(다른 기간·다른 단위)이 있으면 바꾸지 않고 지운다', () => {
+    const shifted = '## 실적\n\n영업수익은 전분기 542,300백만원에서 520,100백만원이 되었습니다.'
+    const unit = '## 실적\n\n영업수익은 전분기 대비 4.1% 감소한 5,201억원입니다.'
+    expect(proseLines(shifted, calc, pairs, periods).map((l) => l.after)).toEqual([''])
+    expect(proseLines(unit, calc, pairs, periods).map((l) => l.after)).toEqual([''])
+  })
+
   it('같은 문단에 고른 이야기가 있으면 고른 줄이 자동 줄을 덮는다', () => {
     const [auto] = proseLines(q3, calc, pairs, periods)
     const chosen = { ...auto!, after: '영업수익은 4분기 529,500백만원입니다.', choiceIds: ['q1'] }
     expect(mergeLines([auto!, chosen])).toEqual([chosen])
+  })
+})
+
+describe('periodsOf', () => {
+  const at = (...labels: string[]) => ({ periods: labels.map((label) => ({ label })) })
+  it('항목마다 빈 기간이 달라도 모든 기간을 시간 순으로 모은다', () => {
+    expect(periodsOf([at('2Q23', '4Q23', '1Q24'), at('2Q23', '3Q23', '4Q23', '1Q24')])).toEqual(['2Q23', '3Q23', '4Q23', '1Q24'])
+  })
+  it('연도 없는 분기는 해를 넘을 수 있어 기간이 가장 많은 항목의 순서를 쓴다', () => {
+    expect(periodsOf([at('3Q', '1Q'), at('3Q', '4Q', '1Q')])).toEqual(['3Q', '4Q', '1Q'])
+  })
+})
+
+describe('proseLines (②에서 넘어오는 비교·판단 문장)', () => {
+  it('지난 숫자가 없어도 비교·판단 말이 있으면 지난 분기 이야기라 지우고, 틀 문장은 남긴다', () => {
+    const md = '## 비용\n\n(QoQ) 보수적인 채용 기조 유지\n\n보수적인 채용기조 유지, -709명 YoY, -6명 QoQ\n\n모바일, PC, 기타\n\n본 자료는 연결 기준으로 작성되었습니다.'
+    expect(proseLines(md, calc, pairs, periods).map((l) => [l.location, l.after])).toEqual([['b1', ''], ['b2', '']])
+  })
+
+  it('숫자를 이번 값으로 바꾼 문장은 기간 이름도 이번 기간으로 바꾼다', () => {
+    const md = '## 실적\n\n3분기 영업수익은 520,100백만원입니다.'
+    expect(proseLines(md, calc, pairs, periods).map((l) => l.after)).toEqual(['4분기 영업수익은 529,500백만원입니다.'])
   })
 })
