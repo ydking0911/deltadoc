@@ -16,8 +16,9 @@ const { input } = await hanbit()
 
 /** 쓸 카드 ID와 표현(A/B). 나머지는 빼고, 문장만, 해석·원인·전망은 비운다 */
 const answers = (pick: Record<string, 'A' | 'B'>) => (r: ChoiceRequest): ChoiceAnswer => {
-  if (r.kind === 'data') return { requestId: r.id, picks: r.cards.map((c) => c.id).filter((id) => id in pick) }
-  if (r.kind === 'view') return { requestId: r.id, pick: 'text' }
+  // 고른 카드는 그 항목 이름이 든 절의 자리, 없으면 첫 자리에 놓는다
+  if (r.kind === 'place') return { requestId: r.id, place: r.cards.filter((c) => c.id in pick).map((c) => ({ cardId: c.id, location: (r.slots.find((x) => x.before.includes(c.id.slice(c.id.indexOf(':') + 1))) ?? r.slots.find((x) => x.label.includes(c.id.slice(c.id.indexOf(':') + 1))) ?? r.slots[0])!.location })) }
+  if (r.kind === 'view') return { requestId: r.id, pick: r.options.some((o) => o.id === 'text') ? 'text' : 'same' } // 표·차트 블록은 같은 모양으로
   if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
   // 고른 카드들의 표현이 모두 맞는 후보 중 가장 많이 합친 것
   if (r.kind === 'wording') {
@@ -53,12 +54,13 @@ describe('codeDeps (LLM 없이)', () => {
     expect(events.filter((e) => e.type === 'card')).toHaveLength(21) // 정답 19개 + 지난 보고서에 문장이 있는 영업수익 + 지난 보고서에 없는 기타수익
   })
 
-  it('양식에 없는 그래프·표는 넣지 않는다: 보여주기를 묻지 않고 블록 수가 그대로다', async () => {
+  it('HWPX는 그래프 후보가 없어 그래프·표를 묻지 않고, 표는 같은 모양으로 채워 블록 수가 그대로다', async () => {
     const asked: string[] = []
     const pick = answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })
-    const { output, saved } = await run({}, q3, {}, (r) => (asked.push(r.kind), pick(r)))
+    const { output, saved } = await run({}, q3, {}, (r) => (asked.push(r.kind === 'view' && r.location ? 'block' : r.kind), pick(r)))
     expect(output).toBe('out.hwpx')
     expect(asked).not.toContain('view')
+    expect(asked).not.toContain('block') // 그래프 후보가 없으니 표는 묻지 않고 채운다
     expect(blocks(saved)).toHaveLength(blocks(q3).length)
   })
 
@@ -82,7 +84,7 @@ describe('codeDeps (LLM 없이)', () => {
       if (r.kind === 'cause' && r.cardId === 'qoq:영업이익') return { requestId: r.id, write: causes++ === 0 ? '외주 개발비가 2,400백만원 늘었습니다.' : '외주 개발비가 늘었습니다.' }
       return answers({ 'qoq:영업수익': 'A', 'qoq:영업이익': 'A' })(r)
     })
-    expect(problems[0]).toEqual(['b6: 근거에 없는 숫자 "2,400"'])
+    expect(problems).toContainEqual(['b6: 근거에 없는 숫자 "2,400"']) // 위에서부터 묻으므로 영업수익(b5) 다음이다
     expect(output).toBe('out.hwpx')
     expect(blocks(saved)).toContain('영업이익은 전분기 대비 38.2% 감소한 23,300백만원입니다. 외주 개발비가 늘었습니다.')
   })
@@ -224,7 +226,7 @@ describe('④는 ②의 양식에 채운다', () => {
       return answers({})(r)
     })
     const bs = blocks(saved)
-    expect(fills).toEqual(['발표일 (이번 보고서 날짜)'])
+    expect(fills).toEqual(['발표일'])
     expect(bs).toHaveLength(blocks(report).length)
     expect(bs).toContain('2025. 1. 30 | 한빛 IR')
     expect(bs).toContain('본 자료는 2024년 4분기 기준입니다.')
