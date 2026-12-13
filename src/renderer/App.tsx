@@ -2,7 +2,7 @@
 // 파일 읽기·실행·저장은 '@bridge' 가 한다. 앱은 메인 프로세스(HWPX는 kordoc), 웹 데모는 브라우저 안(마크다운)이다.
 import './theme.css'
 import { bridge } from '@bridge'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { blocks } from '../core/report-lines'
 import type { ChangeLine } from '../shared/changes'
 import type { Loaded, NumbersFile as Numbers, RunOutput } from '../shared/run'
@@ -75,6 +75,10 @@ function Slot({ n, name, types, accept, file, facts, error, onFile }: { n: strin
 
 function Input(p: { numbers: Numbers | null; report: Report | null; memo: string; setNumbers(n: Numbers | null): void; setReport(r: Report): void; setMemo(m: string): void; onStart(): void }) {
   const [error, setError] = useState<{ numbers?: string; report?: string; sample?: string }>({})
+  const [aiNote, setAiNote] = useState<string | null>(null)
+  useEffect(() => {
+    void bridge.aiNote?.().then(setAiNote)
+  }, [])
   const pickNumbers = async (f: File) => {
     setError((e) => ({ ...e, numbers: undefined }))
     try {
@@ -142,6 +146,7 @@ function Input(p: { numbers: Numbers | null; report: Report | null; memo: string
             </button>
           </div>
           {error.sample ? <p className="error-text">{error.sample}</p> : <p className="sample-note">{bridge.sampleNote}</p>}
+          {aiNote && <p className="sample-note">{aiNote}</p>}
         </main>
       </div>
     </Shell>
