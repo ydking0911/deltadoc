@@ -25,6 +25,10 @@ const RULES = `너는 분기 실적 보고서를 고치는 프로그램의 한 �
 - 숫자는 주어진 글자 그대로 쓴다. 반올림하거나 단위를 바꾸지 않는다.
 - 문장은 보고서 말투(~습니다.)로 쓴다.`
 
+/** 네 곳이 쓰는 것만. 웹 데모는 브라우저가 이것만 서버로 보낸다 (server/app.ts) */
+export type CardItem = Pick<Card, 'id' | 'title'>
+export type CalcItem = Pick<CalcResult, 'id' | 'value' | 'unit'>
+
 export function llmPlaces(call: LlmCall) {
   const uses: LlmUse[] = []
 
@@ -41,8 +45,8 @@ export function llmPlaces(call: LlmCall) {
   }
 
   // 보고서에 쓰는 자릿수(소수 한 자리)로 준다. 받은 글자를 그대로 쓰므로 더 주면 "2.6193%p", "34.32억원"을 쓴다
-  const shown = (c: CalcResult) => +c.value.toFixed(1)
-  const cardList = (cards: Card[]) => cards.map((c) => `- ${c.id}: ${c.title}`).join('\n')
+  const shown = (c: CalcItem) => +c.value.toFixed(1)
+  const cardList = (cards: CardItem[]) => cards.map((c) => `- ${c.id}: ${c.title}`).join('\n')
 
   return {
     uses,
@@ -58,7 +62,7 @@ export function llmPlaces(call: LlmCall) {
       return r.pairs
     },
 
-    async proposeInterpretations(cards: Card[], calc: CalcResult[]): Promise<Record<string, InterpretationCandidate[]>> {
+    async proposeInterpretations(cards: CardItem[], calc: CalcItem[]): Promise<Record<string, InterpretationCandidate[]>> {
       const r = await ask(
         '해석 후보',
         '카드마다 숫자로 확인할 수 있는 해석 문장을 1개까지 낸다(예: 매출은 늘었지만 비용이 더 늘어 이익률이 떨어졌습니다). 근거로 쓴 계산 결과 ID를 basis에 모두 넣는다. 문장의 숫자는 basis 계산 결과의 값이어야 하고, 증가·감소 방향이 값의 부호와 맞아야 한다. 카드 제목을 되풀이하는 문장은 내지 않는다. 낼 것이 없으면 그 카드는 뺀다.',
@@ -69,7 +73,7 @@ export function llmPlaces(call: LlmCall) {
       return Object.fromEntries(r.cards.map((c) => [c.cardId, c.candidates]))
     },
 
-    async proposeSources(cards: Card[], paragraphs: SourceRef[]): Promise<Record<string, SourceCandidate[]>> {
+    async proposeSources(cards: CardItem[], paragraphs: SourceRef[]): Promise<Record<string, SourceCandidate[]>> {
       const r = await ask(
         '원인·전망 후보',
         '카드마다 그 변화의 원인(cause)과 앞으로의 전망·계획(outlook)을 자료 문단에서 찾아 보고서 문장으로 옮긴다. label은 "~습니다."로 끝나는 완전한 문장이다(예: 연말 기획전으로 온라인몰 거래액이 늘었습니다.). 문단이 그 카드의 항목(또는 그 항목을 이루는 하위 항목)과 변화를 직접 말할 때만 낸다. 한 문단이 여러 카드의 원인이면 카드마다 낸다(예: 온라인몰 문단은 온라인몰 카드와 커머스 부문 카드 모두). paragraphs에는 근거 문단 번호를 주어진 그대로(예: memo:p1) 넣는다. 지난 분기 보고서 문단은 지난 분기 이야기이므로, 이번 분기에도 그대로 맞는 전망·계획일 때만 쓴다.',
