@@ -148,6 +148,14 @@ describe('compareReports (9단계 결과 확인)', () => {
     expect(compareReports(md, got)).toEqual([])
   })
 
+  it('md의 그래프 블록과 DOCX의 차트 머리 + 데이터 표를 같다고 보고, 값이 다르면 잡는다', () => {
+    const spec = { kind: 'bar', series: [{ name: '광고', points: [{ label: '3Q24', value: 100 }, { label: '4Q24', value: 120 }] }] }
+    const want = `${md}\n\`\`\`chart\n${JSON.stringify(spec)}\n\`\`\`\n`
+    const docx = (v: number) => `${md}\n**차트 (세로 막대형)**\n\n| 항목 | 광고 |\n| --- | --- |\n| 3Q24 | 100 |\n| 4Q24 | ${v} |\n`
+    expect(compareReports(want, docx(120))).toEqual([])
+    expect(compareReports(want, docx(130))).toEqual(['5번째 블록 표 3행 2열: 기대 "120" / 결과 "130"'])
+  })
+
   it('다른 칸에 들어간 숫자, 바뀐 문단, 빠진 블록을 잡는다', () => {
     const got = '# 제목\n\n| 항목 | 3분기 |\n|---|---|\n| 23,300 | 영업이익 |\n\n영업이익은 23,000백만원입니다.\n'
     expect(compareReports(md, got)).toEqual([

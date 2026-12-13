@@ -229,8 +229,9 @@ const known = (calc: CalcResult[], pair: ItemPair, at: string | undefined) =>
 /** bi번째 블록이 한 줄 수치면 그 항목. 이름은 증감률 앞에서 찾고, 없으면 바로 위 제목에서 찾는다 */
 function figureItem(bs: string[], bi: number, pairs: ItemPair[]): ItemPair | undefined {
   const b = bs[bi]!
-  if (b.startsWith('#') || isTable(b) || b.startsWith('- ')) return undefined
-  const first = b.search(FIGURE)
+  if (b.startsWith('#') || isTable(b) || BULLET.test(b)) return undefined
+  // 증감률 줄("2Q24 +9% YoY")이나 증감률 없이 따로 있는 비중 줄("2분기 매출 비중 : 플랫폼 48%, 콘텐츠 52%")
+  const first = b.search(FIGURE) >= 0 ? b.search(FIGURE) : /비중[^%]*\d%/.test(b) ? b.indexOf('비중') : -1
   if (first < 0) return undefined
   const named = (text: string) => {
     const hits = pairs.filter((p) => text.includes(p.report)).sort((x, y) => y.report.length - x.report.length)
@@ -261,7 +262,9 @@ function rateToken(calc: CalcResult[], pair: ItemPair, old: string, from: string
 }
 
 /** 글머리표(- …)·각주(1) …)만 있는 블록. 줄마다 위치 b{n}:l{k} 를 쓴다 */
-export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => /^(- |\d+\) )/.test(l))
+/** 글머리표·각주 줄의 머리: "- ", DOCX의 "▪ ", "• ", 각주 "1) " */
+export const BULLET = /^([-▪•·○■◦]|\d+\))\s+/
+export const isLineBlock = (b: string) => !b.startsWith('#') && !isTable(b) && b.split('\n').every((l) => BULLET.test(l))
 const MONEY = '조원|십억원|억원|백만원|천원|원'
 
 /**
@@ -323,7 +326,7 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   const plain = (t: string) =>
     !/[가-힣A-Za-z]/.test(
       t
-        .replace(/^(- |\d+\) )/, '')
+        .replace(BULLET, '')
         .replace(new RegExp(NAME, 'g'), '')
         .replace(new RegExp(`[+\\-−]?\\d[\\d,]*(?:\\.\\d+)?\\s*(%pt|%p|%|${MONEY})?`, 'g'), '')
         .replace(/YoY|QoQ|흑자\s?전환|적자\s?(전환|지속)/g, ''),
@@ -437,7 +440,8 @@ export function chartLines(markdown: string, calc: CalcResult[], periods: string
       body.forEach(({ r, ri, k }) => {
         const to = periods[k + 1]!
         const v = m?.get(to)
-        const after = v ? format(v.value, shape, '', false, places) : (old.get(to)?.[c] ?? '')
+        // 차트 값은 쉼표 없이 쓴다(차트 캐시 모양)
+        const after = v ? format(v.value, shape, '', false, places).replace(/,/g, '') : (old.get(to)?.[c] ?? '')
         // 값이 우연히 같아도 계산 값이면 줄을 남긴다(근거가 있어야 검수가 지난 값으로 보지 않는다)
         if (after === (r[c] ?? '') && !v) return
         // 근거: 계산 값. 차트 칸은 단위 글자(%)를 쓰지 않아 그 값을 인용으로 함께 둔다. 못 찾은 열은 지난 보고서의 그 기간 칸
@@ -486,12 +490,24 @@ export function applyLines(markdown: string, lines: ChangeLine[]): string {
  * 9단계 결과 확인: 저장한 파일을 다시 읽은 것(got)이 기대한 결과(expected = applyLines)와 블록·표 칸까지 같은지 본다.
  * 고친 곳이 다른 칸에 들어가거나, 고르지 않은 곳이 바뀌어도 잡는다. 띄어쓰기 수와 표 구분 줄 모양(|---| 와 | --- |)은 보지 않는다
  */
+/**
+ * 그래프 블록을 형식과 상관없는 모양으로: md의 \`\`\`chart 는 DOCX에서 차트 머리("**차트 (세로 막대형)**") + 데이터 표가 된다.
+ * 둘 다 "**차트**" + 표(행이 기간, 열이 계열)로 맞춘다
+ */
+function asChart(b: string): string[] {
+  if (/^\*\*차트 \(.*\)\*\*$/.test(b)) return ['**차트**']
+  if (!b.startsWith('```chart')) return [b]
+  const spec = JSON.parse(b.replace(/^```chart\n/, '').replace(/\n```$/, '')) as { series: { name: string; points: { label: string; value: number }[] }[] }
+  const rows = (spec.series[0]?.points ?? []).map((p, k) => [p.label, ...spec.series.map((x) => String(x.points[k]?.value ?? ''))])
+  return ['**차트**', [['항목', ...spec.series.map((x) => x.name)], ['---', ...spec.series.map(() => '---')], ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n')]
+}
+
 export function compareReports(expected: string, got: string): string[] {
   const norm = (b: string) =>
     b.startsWith('|')
       ? b.split('\n').filter((r) => !/^\|[\s:|-]+\|$/.test(r.trim())).map((r) => cells(r).map(squash))
       : squash(b)
-  const [e, g] = [blocks(expected), blocks(got)]
+  const [e, g] = [blocks(expected).flatMap(asChart), blocks(got).flatMap(asChart)]
   const problems: string[] = []
   for (let i = 0; i < Math.max(e.length, g.length); i++) {
     const [a, b] = [e[i], g[i]]

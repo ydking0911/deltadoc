@@ -12,8 +12,8 @@ declare global {
 const api = () => window.deltadoc
 
 export const bridge: Bridge = {
-  reportAccept: '.hwpx,.md',
-  reportHint: 'hwpx (kordoc으로 읽고, 같은 양식의 사본에 씁니다)',
+  reportAccept: '.hwpx,.docx,.md',
+  reportHint: 'hwpx·docx (같은 양식의 사본에 씁니다)',
   sampleNote: '한빛은 HWPX 샘플입니다. LLM 키가 없으면 원인·전망 후보는 저장해 둔 예시 AI 응답입니다',
   saveLabel: '다른 곳에 저장',
   loadNumbers: (file) => api().loadNumbers(file),
