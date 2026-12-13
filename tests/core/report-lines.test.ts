@@ -5,7 +5,7 @@ import { calculate } from '../../src/core/calculate'
 import { findPatterns, numberNames, type ItemSeries } from '../../src/core/find-patterns'
 import type { InterpretInput } from '../../src/core/interpret'
 import { matchItems, reportItemsFromMarkdown } from '../../src/core/match-items'
-import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, staleValues, tableLines } from '../../src/core/report-lines'
+import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, mentionedItems, mergeLines, paragraphLine, proseLines, staleValues, tableLines } from '../../src/core/report-lines'
 import { reviewNumbers } from '../../src/core/review'
 import { wordings } from '../../src/core/wordings'
 import type { Card, Selection } from '../../src/shared/choices'
@@ -235,5 +235,22 @@ describe('chartLines', () => {
     expect(out).toContain('| 4Q | 125 |  | 250 |')
     expect(out).toContain('| 4Q | 12.0 |')
     expect(reviewNumbers(lines, c)).toEqual([])
+  })
+})
+
+describe('proseLines (고르지 않은 이야기의 지난 문장)', () => {
+  it('증감률·금액을 이번 값으로, 증가·감소를 부호에 맞게 바꾸고, 판단 말이 남는 문장은 지운다', () => {
+    const lines = proseLines(q3, calc, pairs, periods)
+    expect(lines.map((l) => [l.before, l.after])).toEqual([
+      ['영업수익은 전분기 대비 4.1% 감소한 520,100백만원입니다.', '영업수익은 전분기 대비 1.8% 증가한 529,500백만원입니다.'],
+      ['영업이익은 37,700백만원으로 전분기와 비슷한 수준입니다.', ''], // 38% 줄었는데 "비슷한 수준"은 틀린 말이 된다
+    ])
+    expect(reviewNumbers(lines, calc)).toEqual([])
+  })
+
+  it('같은 문단에 고른 이야기가 있으면 고른 줄이 자동 줄을 덮는다', () => {
+    const [auto] = proseLines(q3, calc, pairs, periods)
+    const chosen = { ...auto!, after: '영업수익은 4분기 529,500백만원입니다.', choiceIds: ['q1'] }
+    expect(mergeLines([auto!, chosen])).toEqual([chosen])
   })
 })

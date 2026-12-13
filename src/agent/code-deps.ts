@@ -10,7 +10,7 @@ import { interpret, type InterpretInput } from '../core/interpret.ts'
 import { matchItems, reportItemsFromMarkdown, verifyPairs, type ItemPair } from '../core/match-items.ts'
 import { splitCardId } from '../core/find-patterns.ts'
 import { reportStyle, type ReportStyle } from '../core/report-style.ts'
-import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, staleValues, tableLines } from '../core/report-lines.ts'
+import { applyLines, blocks, bulletLines, chartLines, compareReports, figureLines, isLineBlock, mentionedItems, paragraphLine, proseLines, staleValues, tableLines } from '../core/report-lines.ts'
 import { reviewNumbers } from '../core/review.ts'
 import { reportUnit, scaleInput } from '../core/units.ts'
 import { VIEW_TAG, viewMarkdown, viewOptions } from '../core/view-options.ts'
@@ -153,10 +153,10 @@ export function codeDeps(i: CodeDepsInput): Deps<Loaded, Matched, Calc> {
       return { location: `${/^b\d+/.exec(base)![0]}+${nameOf(item) ?? item}${VIEW_TAG}`, before: '', after, basis: [], choiceIds: ids }
     },
     wordings: (card, c) => wordings(card, c.calc, c.input.period, nameOf(card.id.slice(card.id.indexOf(':') + 1)), styleOf(c.report)),
-    // 표 숫자·한 줄 수치·숫자만 있는 글머리표는 숫자만 바꾸고, 지난 분기 설명 줄은 지운다. 사용자 선택 없이 들어간다
+    // 표 숫자·한 줄 수치·숫자만 있는 글머리표·지난 서술 문장은 숫자만 바꾸고, 바꿀 수 없는 지난 설명은 지운다. 사용자 선택 없이 들어간다
     tableLines: (c) => {
       const bullets = bulletLines(c.report, c.calc, c.pairs, c.periods)
-      return [...tableLines(c.report, c.calc, c.pairs, c.periods), ...chartLines(c.report, c.calc, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods), ...bullets.auto, ...bullets.cleared]
+      return [...tableLines(c.report, c.calc, c.pairs, c.periods), ...chartLines(c.report, c.calc, c.periods), ...figureLines(c.report, c.calc, c.pairs, c.periods), ...bullets.auto, ...bullets.cleared, ...proseLines(c.report, c.calc, c.pairs, c.periods)]
     },
     async compose(selection, ids, attempt) {
       const l = paragraphLine(report, selection, ids, calc!.pairs)

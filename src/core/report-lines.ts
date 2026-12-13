@@ -347,6 +347,62 @@ export function bulletLines(markdown: string, calc: CalcResult[], pairs: ItemPai
   return { auto, cleared }
 }
 
+/** 방향 말: 부호가 바뀌면 반대 말로 */
+const OPPOSITE: Record<string, string> = { 증가: '감소', 감소: '증가', 상승: '하락', 하락: '상승', 개선: '악화', 악화: '개선' }
+const UP = new Set(['증가', '상승', '개선'])
+/** 숫자로 확인하지 못하는 판단 말. ponytail: 낱말 목록이라 빠진 말이 있을 수 있다. 놓치는 말이 나오면 더한다 */
+const JUDGE = /비슷|유사|소폭|대폭|크게|큰\s?폭|급[증감등락]|유지|개선|악화|증가|감소|상승|하락|확대|축소|늘|줄|호조|부진|최대|최고|최저|사상|전환|지속/
+
+/**
+ * 고르지 않은 이야기의 지난 서술 문단. 사용자 선택 없이 들어간다.
+ * 문장마다 그 문장 주어(맨 앞 항목 이름)의 증감률("전분기 대비 4.1% 감소한")과 금액("520,100백만원")을 이번 값으로 바꾸고,
+ * 방향 말(증가·감소)을 부호에 맞춘다. 그래도 지난 값이 남는 문장은 지운다(이번 분기에 맞지 않는 지난 설명이다).
+ * 그 문단에 고른 이야기가 있으면 mergeLines에서 고른 줄이 이긴다
+ */
+export function proseLines(markdown: string, calc: CalcResult[], pairs: ItemPair[], periods: string[]): ChangeLine[] {
+  const [prev, latest] = [periods.at(-2), periods.at(-1)]
+  if (!prev || !latest || !pairs.length) return []
+  const yoy = yoyOf(periods)
+  const old = lastValues(calc, prev)
+  const value = (id: string) => calc.find((c) => c.id === id)
+  const NAME = new RegExp(pairs.map((p) => escape(p.report)).sort((a, b) => b.length - a.length).join('|'))
+  const out: ChangeLine[] = []
+  const bs = blocks(markdown)
+  bs.forEach((b, bi) => {
+    if (b.startsWith('#') || b.startsWith('```') || b.startsWith('**') || isTable(b) || isLineBlock(b) || figureItem(bs, bi, pairs)) return
+    if (!staleTokens(b, old, periods).length) return
+    const basis: string[] = []
+    const kept = b.split(/(?<=[.。])\s+/).flatMap((s) => {
+      if (!staleTokens(s, old, periods).length) return [s]
+      const p = pairs.find((x) => x.report === NAME.exec(s)?.[0])
+      if (!p) return []
+      const used: string[] = []
+      let rest = s
+      let after = s.replace(/(전분기|전기|전년\s?동기|전년)(\s*대비\s*)(\d[\d,]*(?:\.\d+)?)%(\s*)(증가|감소|상승|하락|개선|악화)/g, (m, base: string, mid: string, num: string, sp: string, word: string) => {
+        const v = value(`rate:${p.numbers}:${/전년/.test(base) ? yoy : prev}→${latest}`)
+        if (!v) return m
+        used.push(v.id)
+        rest = rest.replace(m, '')
+        return `${base}${mid}${format(Math.abs(v.value), num, '%')}${sp}${UP.has(word) === v.value >= 0 ? word : OPPOSITE[word]}`
+      })
+      after = after.replace(new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)(\\s*)(${MONEY})`, 'g'), (m, num: string, sp: string, unit: string) => {
+        const v = value(`value:${p.numbers}:${latest}`)
+        if (!v || v.value < 0) return m
+        used.push(v.id)
+        rest = rest.replace(m, '')
+        return `${format(v.value, num, '')}${sp}${unit}`
+      })
+      // 바꾼 자리 밖에 판단 말이 남으면 숫자만 바꾼 문장이 틀린다("23,300백만원으로 전분기와 비슷한 수준"). 지운다
+      if (staleTokens(rest, old, periods).length || JUDGE.test(rest)) return []
+      basis.push(...used)
+      return [after]
+    })
+    const after = kept.join(' ')
+    if (after !== b) out.push(line(`b${bi}`, b, after, [...new Set(basis)]))
+  })
+  return out
+}
+
 /** 지난 보고서에서 항목 이름으로 시작하는 문단의 항목(수치 파일 이름). findPatterns 의 mentioned 로 넘긴다 */
 export function mentionedItems(markdown: string, pairs: ItemPair[]): string[] {
   const bs = blocks(markdown)
@@ -392,6 +448,11 @@ export function mergeLines(lines: ChangeLine[]): ChangeLine[] {
   const by = new Map<string, ChangeLine>()
   for (const l of lines) {
     const prev = by.get(l.location)
+    // 사용자가 고른 줄은 같은 자리의 자동 줄(proseLines 같은 숫자만 바꾼 지난 문단)을 덮는다
+    if (prev && !prev.choiceIds.length && l.choiceIds.length) {
+      by.set(l.location, l)
+      continue
+    }
     by.set(
       l.location,
       prev
