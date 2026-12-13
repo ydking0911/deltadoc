@@ -59,6 +59,20 @@ export function viewOptions(cards: Card[], input: InterpretInput, style?: Report
       return v === undefined ? '' : num(v)
     })])
     out.push({ id: 'table', label: `표 · ${items.map((s) => s.item).join(', ')}`, table: [['항목', ...labels], ...rows] })
+    // 지난 기간과 이번 기간, 증감, 증감률
+    const two = items.filter((s) => s.periods.length >= 2)
+    if (two.length) {
+      const [prev, cur] = two[0]!.periods.slice(-2).map((p) => p.label)
+      const sign = (v: number, t: string) => `${v > 0 ? '+' : ''}${t}`
+      out.push({
+        id: 'table:qoq',
+        label: `전분기 대비 표 · ${two.map((s) => s.item).join(', ')}`,
+        table: [['항목', prev!, cur!, '증감', '증감률'], ...two.map((s) => {
+          const [a, b] = s.periods.slice(-2).map((p) => p.value) as [number, number]
+          return [`${s.item} (${s.unit})`, num(a), num(b), sign(b - a, num(b - a)), a ? sign(b - a, `${((b - a) / Math.abs(a) * 100).toFixed(1)}%`) : '-']
+        })],
+      })
+    }
   }
   out.push({ id: 'text', label: '그래프·표 없이 문장만' })
   return out
