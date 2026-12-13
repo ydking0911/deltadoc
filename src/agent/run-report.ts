@@ -16,6 +16,7 @@ import { codePlan } from '../core/edit-plan.ts'
 import { splitCardId } from '../core/find-patterns.ts'
 import { DATE, DATE_BASIS, mergeLines } from '../core/report-lines.ts'
 import { parseNumber } from '../core/parse-number.ts'
+import { VIEW_TAG } from '../core/view-options.ts'
 
 export interface SourceOptions {
   cause: Option[]
@@ -47,6 +48,8 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
   tableLines(calc: Calc): ChangeLine[]
   /** 표·차트 칸의 이름("영업비용 · 인건비 · 3Q23"). 값이 없어 비울 칸을 물을 때 보인다 */
   cellName?(location: string, table: ChangeLine[]): string
+  /** 데이터를 놓을 자리: 양식의 설명 칸(지난 설명을 비운 줄). 없으면 절마다 끝에 한 자리 */
+  slots?(): Slot[]
   /** 글 칸이 있는 쪽(절)에서 다루는 수치 파일 항목들. 그 항목 카드의 원인·전망 후보를 칸의 선택지로 준다 */
   slotItems?(location: string): string[]
   /** 사람이 빈 칸에 적은 값을 수치에 넣는다. 다시 계산할 Matched와, 항목·기간을 몰라 넣지 못한 칸 */
@@ -64,6 +67,12 @@ export interface Deps<Loaded extends { rows: string[] }, Matched, Calc> {
 }
 
 type NewRequest = ChoiceRequest extends infer R ? (R extends ChoiceRequest ? Omit<R, 'id'> : never) : never
+
+export interface Slot {
+  location: string
+  label: string
+  before: string
+}
 
 export const MAX_REVIEW = 3
 export const MAX_VERIFY = 2
@@ -139,24 +148,28 @@ export async function runReport<L extends { rows: string[] }, M, C>(
     enter('choose')
     const approved: ChangeLine[] = []
     // selection이 없으면 문장 없이 그래프·표만 넣은 이야기다
-    const chosen: { selection: Selection | null; ids: string[]; card: Card; view: Option }[] = []
+    const chosen: { selection: Selection | null; ids: string[]; card: Card; view: Option; slot: Slot }[] = []
+    const toSlot = (l: ChangeLine, slot: Slot): ChangeLine => (l.location.endsWith(VIEW_TAG) ? l : { ...l, location: slot.location, before: slot.before })
     const storyLines = async (c: (typeof chosen)[number], attempt: number) => {
-      const lines = c.selection ? await deps.compose(c.selection, c.ids, attempt) : []
-      const v = deps.viewLine(c.view, c.card, c.ids, lines[0]?.location)
+      const lines = c.selection ? (await deps.compose(c.selection, c.ids, attempt)).map((l) => toSlot(l, c.slot)) : []
+      const v = deps.viewLine(c.view, c.card, c.ids, c.slot.location)
       return v ? [...lines, v] : lines
     }
-    // 이야기마다 쓸 데이터 → 그래프·표 → 문장 → 반영 순서로 묻는다. 계획이 없으면 같은 항목끼리 카드 순서대로
-    for (const story of plan.stories) {
-      const storyCards = story.cardIds.map((id) => byId.get(id)!)
-      const data = await ask({ kind: 'data', story: { title: story.title, reason: story.reason }, cards: storyCards })
-      const picks = 'picks' in data.answer ? data.answer.picks : []
-      const picked = storyCards.filter((c) => picks.includes(c.id))
-      if (!picked.length) continue
 
+    // 1. 쓸 데이터를 고르고 양식의 자리에 끌어다 놓는다. 자리는 양식(지난 보고서)의 설명 칸이고, 한 자리에 여러 데이터를 놓을 수 있다
+    const slots = deps.slots?.() ?? []
+    const pool = [...new Set(plan.stories.flatMap((st) => st.cardIds))].map((id) => byId.get(id)!).filter(Boolean)
+    const place = await ask({ kind: 'place', cards: pool, slots })
+    const placed = 'place' in place.answer ? place.answer.place : []
+    const at = new Map<string, Card[]>()
+    for (const p of placed) at.set(p.location, [...(at.get(p.location) ?? []), byId.get(p.cardId)!])
+
+    /** 2. 자리 하나에 놓은 데이터로 그래프·표 → 문장 → 해석·원인·전망 → 반영을 묻는다 */
+    const askStory = async (picked: Card[], slot: Slot) => {
       for (;;) {
-        const ids = [data.id]
+        const ids = [place.id]
         const views = deps.views(picked, calc)
-        // 넣을 수 있는 것이 문장뿐이면(HWPX) 묻지 않는다
+        // 넣을 수 있는 것이 문장뿐이면 묻지 않는다
         let view = views[0]!
         if (views.length > 1) {
           const shown = await ask({ kind: 'view', cardIds: picked.map((c) => c.id), options: views })
@@ -186,7 +199,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
         const label = noted ? `${tag}${firsts.map((o) => o.label.slice(tag.length)).join(', ')}` : parts.map((o) => o.label).join(' ')
         const joined: Option[] = join.length > 1 ? [{ id: join.map((o) => o.id).join('+'), label, basis: join.flatMap((o) => o.basis ?? []) }] : []
         const wording = await question('wording', picked[0]!.id, [...joined, ...wordings.flat()])
-        if (!wording && !view.chart && !view.table) break // 문장도 그래프·표도 없으면 다루지 않는다
+        if (!wording && !view.chart && !view.table) return // 문장도 그래프·표도 없으면 다루지 않는다
         let selection: Selection | null = null
         let card = picked[0]!
         if (wording) {
@@ -200,53 +213,58 @@ export async function runReport<L extends { rows: string[] }, M, C>(
             outlook: await question('outlook', card.id, sources[card.id]?.outlook ?? []),
           }
         }
-        const story = { selection, ids, card, view }
+        const story = { selection, ids, card, view, slot }
         const lines = await storyLines(story, 1)
         for (const line of lines) cursor('edit', { panel: 'report', target: line.location })
-        // 반영 전에 이 이야기가 고치는 곳만 검수해 보여준다. 직접 쓴 문장의 틀린 숫자는 다시 만들어도 같으므로 사용자가 고쳐야 한다
+        // 반영 전에 이 자리만 검수해 보여준다. 직접 쓴 문장의 틀린 숫자는 다시 만들어도 같으므로 사용자가 고쳐야 한다
         for (const line of lines) cursor('review', { panel: 'report', target: line.location })
         const here = new Set(lines.map((l) => l.location))
-        const problems = deps.review(mergeLines([...deps.tableLines(calc), ...approved, ...lines])).filter((p) => here.has(p.slice(0, p.indexOf(':'))))
+        const problems = deps.review(mergeLines([...table, ...approved, ...lines])).filter((p) => here.has(p.slice(0, p.indexOf(': '))))
         const apply = await ask({ kind: 'apply', cardId: card.id, lines, problems, view })
         if (pickOf(apply.answer) === 'yes') {
           ids.push(apply.id)
           approved.push(...lines)
           chosen.push(story)
-          break
+          emit({ type: 'fill', step, agent: 'edit', upTo: 0, lines })
+          return
         }
       }
     }
 
-    enter('changes')
     // 글 칸의 후보: 그 쪽 항목 카드의 원인·전망 후보 중 이번 분기 메모에서 나온 것. 지난 보고서 문장은 지난 분기 설명이라 그 칸에 다시 쓰지 않는다
     const slotOptions = (items: string[]): Option[] => {
       const all = cards.filter((c) => items.includes(splitCardId(c.id).item)).flatMap((c) => [...(sources[c.id]?.cause ?? []), ...(sources[c.id]?.outlook ?? [])])
-      return all.filter((o, k) => o.sources?.some((s) => s.file !== 'lastReport') && all.findIndex((x) => x.label === o.label) === k)
+      return all.filter((o, k) => o.sources?.some((x) => x.file !== 'lastReport') && all.findIndex((x) => x.label === o.label) === k)
     }
     let table = deps.tableLines(calc)
-    // 수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 적은 값은 수치에 넣고 다시 계산한다(같은 행의 증감률 칸도 채워진다).
-    // 항목·기간을 모르는 칸은 그 칸에만 쓰고, 적은 글이 근거다
-    const written: { location: string; value: number; text: string; basis?: string[] }[] = []
+    let current: M = matched
     const offered = new Set<string>() // 한 번 쓴 후보는 다음 칸에 다시 주지 않는다
-    // 채우지 못한 글 칸(그 칸이 말하던 항목을 못 찾음)과 날짜도 묻는다. 적은 글은 그 칸에 그대로 들어간다
-    for (const l of table) {
-      const date = l.basis[0] === DATE_BASIS
-      if (!date && (l.after !== '' || l.before === '' || l.location.includes('+'))) continue
-      const label = date ? '발표일 (이번 보고서 날짜)' : (deps.cellName?.(l.location, table) ?? l.location)
-      const options = isCell(l.location) || date ? [] : slotOptions(deps.slotItems?.(l.location) ?? []).filter((o) => !offered.has(o.label))
-      const { answer } = await ask({ kind: 'fill', location: l.location, label, before: l.before, ...(options.length ? { options } : {}) })
-      const o = options.find((x) => x.id === pickOf(answer))
-      if (o) {
-        offered.add(o.label)
-        written.push({ location: l.location, value: NaN, text: o.label, basis: (o.sources ?? []).map((s) => s.text) })
+    const hand = new Set<string>() // 사람이 적거나 고른 글 칸
+    /** 이 블록의 빈 칸(값이 없는 표 칸, 데이터를 놓지 않은 설명 칸, 발표일)을 묻는다. 적은 값은 수치에 넣고 다시 계산한다(같은 행의 증감률 칸도 채워진다) */
+    const askFills = async (block: number) => {
+      const written: { location: string; value: number; text: string; basis?: string[] }[] = []
+      for (const l of table) {
+        if (blockOf(l.location) !== block || at.has(l.location)) continue
+        const date = l.basis[0] === DATE_BASIS
+        if (!date && (l.after !== '' || l.before === '' || l.location.includes('+'))) continue
+        const label = date ? '발표일' : (deps.cellName?.(l.location, table) ?? l.location)
+        const options = isCell(l.location) || date ? [] : slotOptions(deps.slotItems?.(l.location) ?? []).filter((o) => !offered.has(o.label))
+        cursor('edit', { panel: 'report', target: l.location })
+        const { answer } = await ask({ kind: 'fill', location: l.location, slot: date ? 'date' : isCell(l.location) ? 'cell' : 'text', label, before: l.before, ...(options.length ? { options } : {}) })
+        const o = options.find((x) => x.id === pickOf(answer))
+        if (o) {
+          offered.add(o.label)
+          written.push({ location: l.location, value: NaN, text: o.label, basis: (o.sources ?? []).map((x) => x.text) })
+        }
+        if ('write' in answer) written.push({ location: l.location, value: parseNumber(answer.write) ?? NaN, text: answer.write.trim() })
       }
-      if ('write' in answer) written.push({ location: l.location, value: parseNumber(answer.write) ?? NaN, text: answer.write.trim() })
-    }
-    if (written.length) {
-      const added = deps.addValues?.(matched, written.filter((w) => isCell(w.location)), table)
+      if (!written.length) return
+      const added = deps.addValues?.(current, written.filter((w) => isCell(w.location)), table)
+      const keep = table.filter((l) => hand.has(l.location)) // 앞에서 사람이 적은 글
       if (added && added.left.length < written.length) {
-        calc = deps.calculate(added.matched)
-        table = deps.tableLines(calc)
+        current = added.matched
+        calc = deps.calculate(current)
+        table = deps.tableLines(calc).map((l) => keep.find((k) => k.location === l.location) ?? l)
       }
       const left = new Set([...(added?.left ?? written.map((w) => w.location)), ...written.filter((w) => !isCell(w.location)).map((w) => w.location)])
       for (const w of written.filter((x) => left.has(x.location))) {
@@ -255,11 +273,55 @@ export async function runReport<L extends { rows: string[] }, M, C>(
         // 글 칸의 글머리표는 지킨다 ("▪ (YoY) …" 칸에 고른 후보는 "▪ …")
         const mark = isCell(w.location) || date ? undefined : /^\s*[-*▪•·]\s+/.exec(table[k]?.before ?? '')?.[0]
         const text = mark && !/^\s*[-*▪•·]/.test(w.text) ? mark + w.text : w.text
-        if (k >= 0) table[k] = { ...table[k]!, after: date ? table[k]!.before.replace(DATE, text) : text, basis: w.basis ?? [`사람이 적은 값 ${w.text}`] }
+        if (k >= 0) {
+          table[k] = { ...table[k]!, after: date ? table[k]!.before.replace(DATE, text) : text, basis: w.basis ?? [`사람이 적은 값 ${w.text}`] }
+          hand.add(w.location)
+        }
       }
     }
-    // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다
-    let lines = mergeLines([...table, ...approved])
+
+    /** 표·차트 블록 하나: 이번 값을 미리 보이고, 그 쪽 항목으로 그릴 수 있는 그래프·표를 후보로 준다. 고른 그래프·표는 그 블록 뒤에 붙는다 */
+    const askBlockView = async (b: number) => {
+      const cellLines = table.filter((l) => blockOf(l.location) === b && isCell(l.location))
+      const label = deps.cellName?.(`b${b}`, table) ?? `b${b}`
+      // 블록이 말하는 항목. 못 찾으면 칸 값의 근거(value:항목:기간)에서 꺼낸다
+      const named = deps.slotItems?.(`b${b}`) ?? []
+      const items = named.length ? named : [...new Set(cellLines.flatMap((l) => l.basis.map((x) => x.split(':')[1] ?? '')).filter(Boolean))]
+      const one = [...new Map(cards.filter((c) => items.includes(splitCardId(c.id).item)).map((c) => [splitCardId(c.id).item, c])).values()]
+      const same: Option = {
+        id: 'same',
+        label: `지난 보고서와 같은 ${label.endsWith('차트') ? '차트' : '표'}에 이번 값 채우기`,
+        table: [['칸', '지난', '이번'], ...cellLines.filter((l) => l.after !== l.before).slice(0, 8).map((l) => [(deps.cellName?.(l.location, table) ?? l.location).split(' · ').slice(-2).join(' '), l.before, l.after || '(값 없음)'])],
+      }
+      const more = one.length ? deps.views(one, calc).filter((o) => o.chart || o.table).slice(0, 5).map((o) => ({ ...o, label: `${o.label} (이 블록 뒤에 더하기)` })) : [] // ponytail: 앞 5개만. 항목이 많은 쪽은 20개가 넘어 고를 수 없다
+      if (!more.length) return // 항목을 못 찾아 지난 모양 하나뿐이면 묻지 않고 채운다
+      cursor('calc', { panel: 'report', target: cellLines[0]?.location })
+      const { id, answer } = await ask({ kind: 'view', cardIds: one.map((c) => c.id), options: [same, ...more], label, location: `b${b}` })
+      const view = more.find((o) => o.id === pickOf(answer))
+      if (!view || !one[0]) return
+      const extra = { selection: null, ids: [id], card: one[0], view, slot: { location: `b${b}`, label, before: '' } }
+      const lines = await storyLines(extra, 1)
+      approved.push(...lines)
+      chosen.push(extra)
+      emit({ type: 'fill', step, agent: 'calc', upTo: 0, lines })
+    }
+
+    // 3. 맨 위부터 내려가며: 그 블록까지 에이전트가 숫자를 채우고(화면은 fill 이벤트의 upTo까지 보인다), 그 블록의 빈 칸을 묻고, 그 블록 자리에 놓은 데이터를 묻는다
+    const blockOf = (location: string) => Number(/^b(\d+)/.exec(location)?.[1] ?? 0)
+    const stops = [...new Set([...table.map((l) => blockOf(l.location)), ...[...at.keys()].map(blockOf)])].sort((x, y) => x - y)
+    for (const b of stops) {
+      const first = table.find((l) => blockOf(l.location) === b)
+      // 표·차트 블록: 이 데이터를 지난 보고서와 같은 모양으로 채울지, 다른 그래프·표를 더할지 고르게 한 뒤 채운다
+      if (first && isCell(first.location)) await askBlockView(b)
+      if (first) emit({ type: 'fill', step, agent: isCell(first.location) ? 'calc' : 'edit', upTo: b + 1, target: isCell(first.location) ? first.location : `b${b}` })
+      await askFills(b)
+      for (const slot of slots.filter((x) => blockOf(x.location) === b && at.has(x.location))) await askStory(at.get(slot.location)!, slot)
+    }
+    emit({ type: 'fill', step, agent: 'edit', upTo: Number.MAX_SAFE_INTEGER })
+
+    enter('changes')
+    // 같은 문단을 고치는 카드(급변, 이익률)의 줄은 하나로 합친다. 데이터를 놓은 자리는 이야기 줄이 자동 줄을 덮는다
+    let lines = mergeLines([...table.filter((l) => !at.has(l.location)), ...approved])
     const allowed = new Set(chosen.flatMap((c) => c.ids))
 
     enter('review')
@@ -271,7 +333,7 @@ export async function runReport<L extends { rows: string[] }, M, C>(
       emit({ type: 'review-failed', step, attempt, problems })
       if (attempt >= MAX_REVIEW) throw new AgentStop('REVIEW_FAILED', '검수를 통과하지 못했습니다', problems.join('\n'))
       const recomposed = await Promise.all(chosen.map((c) => storyLines(c, attempt + 1)))
-      lines = mergeLines([...table, ...recomposed.flat()])
+      lines = mergeLines([...table.filter((l) => !at.has(l.location)), ...recomposed.flat()])
     }
 
     for (let attempt = 1; ; attempt++) {
@@ -302,6 +364,7 @@ function pickOf(answer: ChoiceAnswer): string | undefined {
 }
 
 function isValid(request: ChoiceRequest, answer: ChoiceAnswer): boolean {
+  if (request.kind === 'place') return 'place' in answer && answer.place.every((p) => request.cards.some((c) => c.id === p.cardId) && request.slots.some((x) => x.location === p.location))
   if (request.kind === 'fill' && request.options?.some((o) => o.id === pickOf(answer))) return true
   if (request.kind === 'fill') return 'skip' in answer || ('write' in answer && (isCell(request.location) ? parseNumber(answer.write) !== null : answer.write.trim() !== ''))
   if (request.kind === 'apply') {

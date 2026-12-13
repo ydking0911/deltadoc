@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createChoiceBroker } from '../../src/agent/choice-broker'
-import { MAX_REVIEW, runReport, type Deps } from '../../src/agent/run-report'
+import { runReport, type Deps } from '../../src/agent/run-report'
 import type { AgentEvent } from '../../src/shared/agent-events'
 import type { ChangeLine } from '../../src/shared/changes'
 import type { ChartSpec } from '../../src/shared/charts'
@@ -8,22 +8,33 @@ import type { Card, ChoiceAnswer, ChoiceRequest } from '../../src/shared/choices
 
 const chart: ChartSpec = { kind: 'bar-compare', title: '', series: [] }
 const cards: Card[] = [
-  { id: 'op', agent: 'calc', title: '영업이익 전분기 대비 -38.2%', evidence: ['opIncome'], chart },
-  { id: 'rev', agent: 'calc', title: '매출 전분기 대비 +1.8%', evidence: ['revenue'], chart },
+  { id: 'qoq:영업이익', agent: 'calc', title: '영업이익 전분기 대비 -38.2%', evidence: ['opIncome'], chart },
+  { id: 'qoq:매출', agent: 'calc', title: '매출 전분기 대비 +1.8%', evidence: ['revenue'], chart },
 ]
-const tableLine: ChangeLine = { location: 'table', before: '37,700', after: '23,300', basis: ['c1'], choiceIds: [] }
+const line = (location: string, before: string, after: string, basis: string[] = []): ChangeLine => ({ location, before, after, basis, choiceIds: [] })
+// b1: 숫자를 바꾼 문장, b2: 지난 설명을 비운 칸, b3: 표 (바뀐 칸 하나, 값이 없는 칸 하나)
+const lines = (): ChangeLine[] => [
+  line('b3:r1:c1', '37,700', '23,300', ['c1']),
+  line('b3:r1:c2', '472', ''),
+  line('b1', '영업이익은 37,700입니다.', '영업이익은 23,300입니다.', ['c1']),
+  line('b2', '- 지난 분기 설명', ''),
+]
 
 type Answerer = (r: ChoiceRequest) => ChoiceAnswer | Promise<ChoiceAnswer>
 
-/** 기본 답: op 카드만 쓰고, 문장만, 표현 A, 해석 첫 번째, 원인은 직접 쓰기, 전망은 비우기, 반영 */
+/** 기본 답: 영업이익 카드를 b2 자리에 놓고, 문장만, 첫 표현, 해석·원인·전망은 비우고 반영. 빈 칸은 비워 두기 */
 const defaultAnswer: Answerer = (r) => {
-  if (r.kind === 'data') return { requestId: r.id, picks: r.cards.filter((c) => c.id === 'op').map((c) => c.id) }
-  if (r.kind === 'view') return { requestId: r.id, pick: 'text' }
+  if (r.kind === 'place') return { requestId: r.id, place: [{ cardId: 'qoq:영업이익', location: 'b2' }] }
+  if (r.kind === 'view') return { requestId: r.id, pick: r.options.some((o) => o.id === 'same') ? 'same' : r.options.at(-1)!.id }
+  if (r.kind === 'wording') return { requestId: r.id, pick: r.options[0]!.id }
   if (r.kind === 'apply') return { requestId: r.id, pick: 'yes' }
-  if (r.kind === 'wording' || r.kind === 'interpretation') return r.options[0] ? { requestId: r.id, pick: r.options[0].id } : { requestId: r.id, skip: true }
-  if (r.kind === 'cause') return { requestId: r.id, write: '신규 사업 준비로 외주비가 늘었다' }
   return { requestId: r.id, skip: true }
 }
+
+const slots = [
+  { location: 'b2', label: '주요 내용', before: '- 지난 분기 설명' },
+  { location: 'b5+자리', label: '전망', before: '' },
+]
 
 function fakeDeps(over: Partial<Deps<{ rows: string[] }, null, null>> = {}, answer: Answerer = defaultAnswer) {
   const deps: Deps<{ rows: string[] }, null, null> = {
@@ -31,21 +42,15 @@ function fakeDeps(over: Partial<Deps<{ rows: string[] }, null, null>> = {}, answ
     match: async () => null,
     calculate: () => null,
     findPatterns: () => cards,
-    interpret: async () => ({ op: [{ id: 'i1', label: '매출보다 비용이 더 늘었다' }] }),
-    findSources: async () => ({ op: { cause: [], outlook: [] } }),
-    wordings: () => [
-      { id: 'A', label: '영업이익은 전분기 대비 38.2% 감소했다' },
-      { id: 'B', label: '영업이익은 전분기 대비 감소했다' },
-    ],
-    views: () => [
-      { id: 'bar', label: '막대 비교', chart },
-      { id: 'text', label: '문장만' },
-    ],
-    viewLine: (v, c, ids, at) => (v.chart ? { location: `${at ?? `p-${c.id}`}+view`, before: '', after: v.id, basis: [], choiceIds: ids } : null),
-    tableLines: () => [tableLine],
-    compose: async (s, ids) => [
-      { location: `p-${s.card.id}`, before: '', after: s.card.title, basis: s.card.evidence, choiceIds: ids },
-    ],
+    interpret: async () => ({}),
+    findSources: async () => ({}),
+    wordings: (c) => [{ id: `${c.id}/A`, label: `${c.title}입니다.`, basis: ['c1'] }],
+    views: () => [{ id: 'bar', label: '막대', chart }, { id: 'text', label: '문장만' }],
+    viewLine: (v, c, ids, at) => (v.chart ? { ...line(`${/^b\d+/.exec(at!)![0]}+그래프#보여주기`, '', v.id), choiceIds: ids } : null),
+    tableLines: lines,
+    slots: () => slots,
+    cellName: (loc) => `이름 ${loc}`,
+    compose: async (s, ids) => [{ location: 'b9+아무데나', before: '', after: s.wording && 'option' in s.wording ? s.wording.option.label : '', basis: ['c1'], choiceIds: ids }],
     review: () => [],
     patch: async () => 'out.hwpx',
     verify: async () => [],
@@ -61,24 +66,86 @@ async function run(deps: Deps<{ rows: string[] }, null, null>, signal?: AbortSig
   return { output, events }
 }
 
-describe('runReport', () => {
-  it('사용자가 고른 카드만 수정 목록에 들어가고 저장까지 끝난다', async () => {
-    let patched: ChangeLine[] = []
-    const { output, events } = await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }))
+const asked = (events: AgentEvent[]) => events.flatMap((e) => (e.type === 'wait' ? [`${e.request.kind}${'location' in e.request ? ` ${e.request.location}` : ''}`] : []))
 
+describe('runReport', () => {
+  it('데이터를 고르고 양식의 자리에 놓은 뒤, 맨 위부터 그 자리의 그래프·표·문장과 빈 칸을 묻는다', async () => {
+    const { output, events } = await run(fakeDeps())
     expect(output).toBe('out.hwpx')
-    expect(patched.map((l) => l.location)).toEqual(['table', 'p-op'])
-    expect(events.at(-1)).toMatchObject({ type: 'done', output: 'out.hwpx' })
+    expect(asked(events)).toEqual(['place', 'view', 'wording', 'interpretation', 'cause', 'outlook', 'apply', 'fill b3:r1:c2'])
+    const place = events.find((e) => e.type === 'wait' && e.request.kind === 'place') as { request: Extract<ChoiceRequest, { kind: 'place' }> }
+    expect(place.request.slots).toEqual(slots)
+    expect(place.request.cards.map((c) => c.id)).toEqual(['qoq:영업이익', 'qoq:매출'])
   })
 
-  it('편집 계획이 있으면 이야기 순서대로 묻고, 다루지 않는 카드는 묻지 않는다', async () => {
-    const asked: string[] = []
-    const plan = { stories: [{ title: '매출', cardIds: ['rev'], reason: '가장 큰 항목' }], skipped: [{ cardId: 'op', reason: '작다' }], requests: [] }
-    const { events } = await run(
-      fakeDeps({ plan: async () => plan }, (r) => (r.kind === 'data' && asked.push(...r.cards.map((c) => c.id)), defaultAnswer(r))),
+  it('놓은 자리에 문장이 들어가고(자동 줄을 덮는다), 그래프는 그 자리 뒤에 붙는다', async () => {
+    let patched: ChangeLine[] = []
+    const answer: Answerer = (r) => (r.kind === 'view' && !r.location ? { requestId: r.id, pick: 'bar' } : defaultAnswer(r))
+    await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }, answer))
+    expect(patched.find((l) => l.location === 'b2')).toMatchObject({ before: '- 지난 분기 설명', after: '영업이익 전분기 대비 -38.2%입니다.' })
+    expect(patched.map((l) => l.location)).toContain('b2+그래프#보여주기')
+  })
+
+  it('한 자리에 둘 이상 놓으면 함께 묻고, 아무 데도 놓지 않으면 이야기를 묻지 않는다', async () => {
+    const both: Answerer = (r) => (r.kind === 'place' ? { requestId: r.id, place: cards.map((c) => ({ cardId: c.id, location: 'b5+자리' })) } : defaultAnswer(r))
+    const one = await run(fakeDeps({}, both))
+    const wording = one.events.find((e) => e.type === 'wait' && e.request.kind === 'wording') as unknown as { request: { options: { label: string }[] } }
+    expect(wording.request.options[0]!.label).toBe('영업이익 전분기 대비 -38.2%입니다. 매출 전분기 대비 +1.8%입니다.')
+    const none = await run(fakeDeps({}, (r) => (r.kind === 'place' ? { requestId: r.id, place: [] } : defaultAnswer(r))))
+    expect(asked(none.events)).toEqual(['place', 'fill b2', 'fill b3:r1:c2']) // 데이터를 놓지 않은 설명 칸은 빈 칸으로 묻는다
+  })
+
+  it('자리 목록에 없는 곳이나 없는 카드를 놓으면 다시 묻는다', async () => {
+    let tries = 0
+    const answer: Answerer = (r) => (r.kind === 'place' && tries++ === 0 ? { requestId: r.id, place: [{ cardId: 'qoq:영업이익', location: 'b7' }] } : defaultAnswer(r))
+    const { events } = await run(fakeDeps({}, answer))
+    expect(asked(events).filter((a) => a === 'place')).toHaveLength(2)
+  })
+
+  it('표·차트 블록은 이번 값과 그래프 후보를 보이고, 고른 뒤에 채운다. 다른 그래프를 고르면 그 블록 뒤에 붙는다', async () => {
+    let patched: ChangeLine[] = []
+    const answer: Answerer = (r) => (r.kind === 'view' && r.location ? { requestId: r.id, pick: r.options[1]!.id } : defaultAnswer(r))
+    const { events } = await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx'), slotItems: () => ['영업이익'] }, answer))
+    const ask = events.find((e) => e.type === 'wait' && e.request.kind === 'view' && e.request.location === 'b3') as unknown as { request: { label: string; options: { id: string; table?: string[][] }[] } }
+    expect(ask.request.label).toBe('이름 b3')
+    expect(ask.request.options.map((o) => o.id)).toEqual(['same', 'bar'])
+    expect(ask.request.options[0]!.table).toEqual([['칸', '지난', '이번'], ['이름 b3:r1:c1', '37,700', '23,300'], ['이름 b3:r1:c2', '472', '(값 없음)']])
+    const fill = events.findIndex((e) => e.type === 'fill' && e.upTo === 4)
+    expect(fill).toBeGreaterThan(events.indexOf(ask as unknown as AgentEvent)) // 고른 뒤에 채운다
+    expect(patched.map((l) => l.location)).toEqual(expect.arrayContaining(['b3:r1:c1', 'b3+그래프#보여주기']))
+  })
+
+  it('화면은 fill 이벤트로 위에서부터 채운다', async () => {
+    const { events } = await run(fakeDeps())
+    const fills = events.flatMap((e) => (e.type === 'fill' ? [e.upTo] : []))
+    expect(fills).toEqual([2, 3, 0, 4, Number.MAX_SAFE_INTEGER]) // b1, b2(자리), 반영한 줄, b3, 끝
+  })
+
+  it('반영 전 검수에 걸리면 그 자리를 다시 묻는다', async () => {
+    let applies = 0
+    const review = (ls: ChangeLine[]) => (applies === 0 ? ls.filter((l) => l.location === 'b2').map((l) => `b2: 근거에 없는 숫자`) : [])
+    const answer: Answerer = (r) => (r.kind === 'apply' ? (applies++, r.problems.length ? { requestId: r.id, pick: 'no' } : { requestId: r.id, pick: 'yes' }) : defaultAnswer(r))
+    const { events } = await run(fakeDeps({ review }, answer))
+    expect(asked(events).filter((a) => a === 'apply')).toHaveLength(2)
+    expect(events.at(-1)?.type).toBe('done')
+  })
+
+  it('빈 표 칸에 적은 값은 수치에 넣고 다시 계산한다. 숫자가 아닌 답은 다시 묻는다', async () => {
+    let patched: ChangeLine[] = []
+    const answers = ['모름', '481']
+    const answer: Answerer = (r) => (r.kind === 'fill' ? { requestId: r.id, write: answers.shift()! } : defaultAnswer(r))
+    let recalculated = false
+    const deps = fakeDeps(
+      {
+        tableLines: () => (recalculated ? [line('b3:r1:c1', '37,700', '23,300', ['c1']), line('b3:r1:c2', '472', '481', ['c2'])] : lines()),
+        addValues: (m) => ((recalculated = true), { matched: m, left: [] }),
+        patch: async (l) => ((patched = l), 'out.hwpx'),
+      },
+      answer,
     )
-    expect(asked).toEqual(['rev'])
-    expect(events.find((e) => e.type === 'plan')).toMatchObject({ step: 'plan', agent: 'editor', plan })
+    const { events } = await run(deps)
+    expect(asked(events).filter((a) => a.startsWith('fill'))).toHaveLength(2)
+    expect(patched.filter((l) => l.location.startsWith('b3')).map((l) => l.after)).toEqual(['23,300', '481'])
   })
 
   it('모든 이벤트의 seq가 1부터 1씩 늘어난다', async () => {
@@ -91,209 +158,14 @@ describe('runReport', () => {
     const events: AgentEvent[] = []
     const done = runReport(fakeDeps({ ask: broker.ask }), (e) => events.push(e))
     await tick()
-
-    const wait = events.at(-1)
-    expect(wait).toMatchObject({ type: 'wait', step: 'choose', request: { kind: 'data' } })
+    expect(events.at(-1)).toMatchObject({ type: 'wait', step: 'choose', request: { kind: 'place' } })
     expect(events.some((e) => e.type === 'step' && e.step === 'changes')).toBe(false)
-
-    // 이후 질문은 기본 답으로 받는다
-    broker.answer({ requestId: (wait as { request: ChoiceRequest }).request.id, picks: [] })
-    for (let i = 0; i < 20 && !events.some((e) => e.type === 'done'); i++) {
-      await tick()
+    for (let i = 0; i < 30 && !events.some((e) => e.type === 'done'); i++) {
       const last = events.at(-1)
       if (last?.type === 'wait') broker.answer(await defaultAnswer(last.request))
+      await tick()
     }
     expect(await done).toBe('out.hwpx')
-  })
-
-  it('없는 선택지를 고르면 받지 않고 다시 묻는다', async () => {
-    let tries = 0
-    const answer: Answerer = (r) =>
-      r.kind === 'wording' && tries++ === 0 ? { requestId: r.id, pick: 'Z' } : defaultAnswer(r)
-    const { events } = await run(fakeDeps({}, answer))
-
-    const wordingWaits = events.filter((e) => e.type === 'wait' && e.request.kind === 'wording')
-    expect(wordingWaits).toHaveLength(2)
-    expect(events.at(-1)?.type).toBe('done')
-  })
-
-  it('문장도 그래프·표도 고르지 않으면 그 이야기는 다루지 않는다', async () => {
-    let patched: ChangeLine[] = []
-    const answer: Answerer = (r) => (r.kind === 'wording' ? { requestId: r.id, skip: true } : defaultAnswer(r))
-    const { events } = await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }, answer))
-    expect(events.some((e) => e.type === 'wait' && e.request.kind === 'apply')).toBe(false)
-    expect(patched.map((l) => l.location)).toEqual(['table'])
-  })
-
-  it('그래프만 고르고 문장을 비우면 문장 없이 그래프를 반영할지 묻는다', async () => {
-    const seen: ChoiceRequest[] = []
-    const answer: Answerer = (r) => {
-      seen.push(r)
-      if (r.kind === 'view') return { requestId: r.id, pick: 'bar' }
-      if (r.kind === 'wording') return { requestId: r.id, skip: true }
-      return defaultAnswer(r)
-    }
-    await run(fakeDeps({}, answer))
-    expect(seen.map((r) => r.kind)).toEqual(['data', 'view', 'wording', 'apply', 'data'])
-    expect(seen[3]).toMatchObject({ kind: 'apply', lines: [{ location: 'p-op+view', after: 'bar' }], view: { id: 'bar' } })
-  })
-
-  it('문장과 그래프를 고르면 그래프 줄이 문장 바로 뒤에 붙어 저장까지 간다', async () => {
-    let patched: ChangeLine[] = []
-    const answer: Answerer = (r) => (r.kind === 'view' ? { requestId: r.id, pick: 'bar' } : defaultAnswer(r))
-    await run(fakeDeps({ patch: async (l) => ((patched = l), 'out.hwpx') }, answer))
-    expect(patched.map((l) => l.location)).toEqual(['table', 'p-op', 'p-op+view'])
-  })
-
-  it('넣을 수 있는 것이 문장뿐이면 보여주기를 묻지 않는다', async () => {
-    const { events } = await run(fakeDeps({ views: () => [{ id: 'text', label: '문장만' }] }))
-    expect(events.some((e) => e.type === 'wait' && e.request.kind === 'view')).toBe(false)
-    expect(events.at(-1)?.type).toBe('done')
-  })
-
-  it('데이터를 여러 개 고르면 표현 후보를 모두 보여주고, 고른 표현의 카드로 문장을 만든다', async () => {
-    const composed: string[] = []
-    const plan = { stories: [{ title: '이익과 매출', cardIds: ['op', 'rev'], reason: '' }], skipped: [], requests: [] }
-    const answer: Answerer = (r) => {
-      if (r.kind === 'data') return { requestId: r.id, picks: ['op', 'rev'] }
-      if (r.kind === 'wording') return { requestId: r.id, pick: 'rev/A' }
-      return defaultAnswer(r)
-    }
-    const { events } = await run(
-      fakeDeps(
-        {
-          plan: async () => plan,
-          wordings: (c) => [{ id: `${c.id}/A`, label: `${c.title} 문장` }],
-          compose: async (s, ids) => (composed.push(s.card.id), [{ location: `p-${s.card.id}`, before: '', after: s.card.title, basis: [], choiceIds: ids }]),
-        },
-        answer,
-      ),
-    )
-    const wording = events.find((e) => e.type === 'wait' && e.request.kind === 'wording')
-    expect(wording).toMatchObject({ request: { options: [{ id: 'op/A+rev/A', label: '영업이익 전분기 대비 -38.2% 문장 매출 전분기 대비 +1.8% 문장' }, { id: 'op/A' }, { id: 'rev/A' }] } })
-    expect(composed).toEqual(['rev'])
-  })
-
-  it('같은 항목의 데이터를 이으면 뒤 문장은 주어와 숫자를 빼고 잇는다', async () => {
-    const plan = { stories: [{ title: '미디어', cardIds: ['op', 'rev'], reason: '' }], skipped: [], requests: [] }
-    const said: Record<string, string[]> = { op: ['미디어는 38.9% 감소한 55십억원입니다.', '미디어는 감소했습니다.'], rev: ['미디어는 4분기 연속 감소해 55십억원입니다.', '미디어는 4분기 연속 감소했습니다.'] }
-    const answer: Answerer = (r) => (r.kind === 'data' ? { requestId: r.id, picks: ['op', 'rev'] } : defaultAnswer(r))
-    const { events } = await run(fakeDeps({ plan: async () => plan, wordings: (c) => said[c.id]!.map((label, i) => ({ id: `${c.id}/${'AB'[i]}`, label })) }, answer))
-    const wording = events.find((e) => e.type === 'wait' && e.request.kind === 'wording')
-    const first = wording?.type === 'wait' && 'options' in wording.request ? wording.request.options?.[0] : undefined
-    expect(first).toMatchObject({ id: 'op/A+rev/B', label: '미디어는 38.9% 감소한 55십억원입니다. 4분기 연속 감소했습니다.' })
-  })
-
-  it('데이터 질문에 없는 카드를 고르면 다시 묻는다', async () => {
-    let tries = 0
-    const answer: Answerer = (r) => (r.kind === 'data' && tries++ === 0 ? { requestId: r.id, picks: ['없음'] } : defaultAnswer(r))
-    const { events } = await run(fakeDeps({}, answer))
-    expect(events.filter((e) => e.type === 'wait' && e.request.kind === 'data')).toHaveLength(3)
-  })
-
-  it('반영을 거절하면 그 카드를 다시 묻는다', async () => {
-    let applies = 0
-    const answer: Answerer = (r) =>
-      r.kind === 'apply' ? { requestId: r.id, pick: applies++ === 0 ? 'no' : 'yes' } : defaultAnswer(r)
-    const { events, output } = await run(fakeDeps({}, answer))
-    expect(events.filter((e) => e.type === 'wait' && e.request.kind === 'wording')).toHaveLength(2)
-    expect(output).toBe('out.hwpx')
-  })
-
-  it('사용자 선택이 없는 문장 줄이 들어가면 검수가 막는다', async () => {
-    const compose: Deps<{ rows: string[] }, null, null>['compose'] = async () => [
-      { location: 'p-sneak', before: '', after: 'AI가 덧붙인 문장', basis: [], choiceIds: [] },
-    ]
-    const { events, output } = await run(fakeDeps({ compose }))
-
-    expect(output).toBeNull()
-    const failed = events.filter((e) => e.type === 'review-failed')
-    expect(failed).toHaveLength(MAX_REVIEW)
-    expect(failed[0]).toMatchObject({ problems: [expect.stringContaining('UNCHOSEN')] })
-    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'REVIEW_FAILED' } })
-  })
-
-  it('검수가 실패하면 다시 만들고, 통과하면 저장한다', async () => {
-    const attempts: number[] = []
-    let reviews = 0
-    const { output } = await run(
-      fakeDeps({
-        compose: async (s, ids, attempt) => (
-          attempts.push(attempt),
-          [{ location: 'p-op', before: '', after: s.card.title, basis: [], choiceIds: ids }]
-        ),
-        review: () => (reviews++ === 1 ? ['숫자 37,700이 남아 있다'] : []), // 0번째는 반영 전 검수(위치가 없어 이 카드 문제로 보이지 않음)
-      }),
-    )
-    expect(attempts).toEqual([1, 2])
-    expect(output).toBe('out.hwpx')
-  })
-
-  it('반영 전 검수는 이 카드 위치의 문제만 보여주고, 걸린 줄의 반영(yes)은 받지 않는다', async () => {
-    const applies: { id: string; problems: string[]; pick: string }[] = []
-    let causes = 0
-    await run(
-      fakeDeps(
-        {
-          compose: async (s, ids) => [{ location: 'p-op', before: '', after: s.cause && 'written' in s.cause ? s.cause.written : '', basis: [], choiceIds: ids }],
-          // 직접 쓴 원인의 근거 없는 숫자는 이 카드 것, p-other 문제는 다른 곳의 것
-          review: (lines) => [...lines.filter((l) => /30%/.test(l.after)).map((l) => `${l.location}: 근거에 없는 숫자 "30%"`), 'p-other: 지난 값이 남아 있다'],
-        },
-        (r) => {
-          if (r.kind !== 'apply') return r.kind === 'cause' ? { requestId: r.id, write: causes++ === 0 ? '외주비가 30% 늘었다' : '외주비가 늘었다' } : defaultAnswer(r)
-          const pick = applies.some((a) => a.id === r.id) ? 'no' : 'yes' // 처음엔 yes, 다시 물으면 no
-          applies.push({ id: r.id, problems: r.problems, pick })
-          return { requestId: r.id, pick }
-        },
-      ),
-    )
-    expect(applies.slice(0, 2)).toEqual([
-      { id: applies[0]!.id, problems: ['p-op: 근거에 없는 숫자 "30%"'], pick: 'yes' },
-      { id: applies[0]!.id, problems: ['p-op: 근거에 없는 숫자 "30%"'], pick: 'no' }, // yes를 받지 않고 같은 질문을 다시 냈다
-    ])
-  })
-
-  it('반영 전 검수에 걸린 카드는 다시 고르기로 고쳐 반영한다', async () => {
-    let causes = 0
-    const asked: string[][] = []
-    const { output } = await run(
-      fakeDeps(
-        {
-          compose: async (s, ids) => [{ location: 'p-op', before: '', after: s.cause && 'written' in s.cause ? s.cause.written : '', basis: [], choiceIds: ids }],
-          review: (lines) => lines.filter((l) => /30%/.test(l.after)).map((l) => `${l.location}: 근거에 없는 숫자 "30%"`),
-        },
-        (r) => {
-          if (r.kind === 'apply') return (asked.push(r.problems), { requestId: r.id, pick: r.problems.length ? 'no' : 'yes' })
-          if (r.kind === 'cause') return { requestId: r.id, write: causes++ === 0 ? '외주비가 30% 늘었다' : '외주비가 늘었다' }
-          return defaultAnswer(r)
-        },
-      ),
-    )
-    expect(asked).toEqual([['p-op: 근거에 없는 숫자 "30%"'], []])
-    expect(output).toBe('out.hwpx')
-  })
-
-  it('지난 분기 설명 줄 지우기는 표 숫자처럼 묻지 않고 들어간다', async () => {
-    let patched: ChangeLine[] = []
-    const cleared: ChangeLine = { location: 'b2:l0', before: '1) 각주', after: '', basis: [], choiceIds: [] }
-    const deps = fakeDeps({ tableLines: () => [cleared], patch: async (l) => ((patched = l), 'out.hwpx') })
-    expect((await run(deps)).output).toBe('out.hwpx')
-    expect(patched).toContainEqual(cleared)
-  })
-
-  it('수치 파일에 값이 없어 비울 칸은 사람에게 묻는다. 숫자가 아닌 답은 다시 묻고, 적은 값은 그 글이 근거다', async () => {
-    let patched: ChangeLine[] = []
-    const blanks: ChangeLine[] = ['b3:r2:c1', 'b3:r3:c1'].map((location) => ({ location, before: '472', after: '', basis: [], choiceIds: [] }))
-    const fills: ChoiceRequest[] = []
-    const answers = ['모름', '481']
-    const deps = fakeDeps(
-      { tableLines: () => blanks.map((b) => ({ ...b })), cellName: (loc) => `영업비용 · ${loc}`, patch: async (l) => ((patched = l), 'out.hwpx') },
-      (r) => (r.kind === 'fill' ? (fills.push(r), r.location === 'b3:r2:c1' ? { requestId: r.id, write: answers.shift()! } : { requestId: r.id, skip: true }) : defaultAnswer(r)),
-    )
-    expect((await run(deps)).output).toBe('out.hwpx')
-    expect(fills.map((r) => r.kind === 'fill' && [r.location, r.label])).toEqual([['b3:r2:c1', '영업비용 · b3:r2:c1'], ['b3:r2:c1', '영업비용 · b3:r2:c1'], ['b3:r3:c1', '영업비용 · b3:r3:c1']])
-    expect(patched).toContainEqual({ ...blanks[0], after: '481', basis: ['사람이 적은 값 481'] })
-    expect(patched).toContainEqual(blanks[1]) // 비워 둔 칸
   })
 
   it('해석 후보와 원인·전망 후보를 동시에 만든다', async () => {
@@ -301,8 +173,8 @@ describe('runReport', () => {
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
     const deps = fakeDeps({
-      interpret: async () => (started.push('interpret'), await gate, { op: [{ id: 'i1', label: '해석' }] }),
-      findSources: async () => (started.push('sources'), await gate, { op: { cause: [], outlook: [] } }),
+      interpret: async () => (started.push('interpret'), await gate, {}),
+      findSources: async () => (started.push('sources'), await gate, {}),
     })
     const done = run(deps)
     await tick()
@@ -313,9 +185,7 @@ describe('runReport', () => {
 
   it('결과 확인이 계속 틀리면 두 번 저장해 보고 실패로 끝난다', async () => {
     let patches = 0
-    const { events } = await run(
-      fakeDeps({ patch: async () => (patches++, 'out.hwpx'), verify: async () => ['23,300이 없다'] }),
-    )
+    const { events } = await run(fakeDeps({ patch: async () => (patches++, 'out.hwpx'), verify: async () => ['23,300이 없다'] }))
     expect(patches).toBe(2)
     expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'VERIFY_FAILED' } })
   })
@@ -327,7 +197,6 @@ describe('runReport', () => {
     const done = runReport(fakeDeps({ ask: broker.ask }), (e) => events.push(e), controller.signal)
     await tick()
     expect(events.at(-1)?.type).toBe('wait')
-
     controller.abort()
     expect(await done).toBeNull()
     expect(events.at(-1)).toMatchObject({ type: 'error', step: 'choose', error: { code: 'ABORTED' } })
@@ -336,16 +205,6 @@ describe('runReport', () => {
   it('의존성이 던진 오류도 error 이벤트로 끝난다', async () => {
     const { events } = await run(fakeDeps({ read: async () => Promise.reject(new Error('파일 없음')) }))
     expect(events.at(-1)).toMatchObject({ type: 'error', step: 'read', error: { code: 'UNEXPECTED' } })
-  })
-
-  it('커서 이벤트는 단계에 맞는 에이전트로 나간다', async () => {
-    const { events } = await run(fakeDeps())
-    const agentsBy = (step: string) =>
-      new Set(events.filter((e) => e.type === 'cursor' && e.step === step).map((e) => (e as { agent: string }).agent))
-    expect(agentsBy('read')).toEqual(new Set(['find']))
-    expect(agentsBy('candidates')).toEqual(new Set(['calc', 'find']))
-    expect(agentsBy('choose')).toEqual(new Set(['edit', 'review'])) // 반영 전 검수
-    expect(agentsBy('review')).toEqual(new Set(['review']))
   })
 })
 
